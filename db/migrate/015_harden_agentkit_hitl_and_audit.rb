@@ -40,23 +40,23 @@ class HardenAgentkitHitlAndAudit < ActiveRecord::Migration[7.1]
       WHERE suggestions.id = ranked.id AND ranked.duplicate_rank > 1
     SQL
 
-    remove_index :agentkit_suggestions, name: OLD_INDEX if index_exists?(:agentkit_suggestions, name: OLD_INDEX)
+    remove_index :agentkit_suggestions, name: OLD_INDEX if index_name_exists?(:agentkit_suggestions, OLD_INDEX)
     add_index :agentkit_suggestions,
               %i[tenant_key operation_namespace idempotency_key],
               unique: true,
               where: "idempotency_key IS NOT NULL",
-              name: NEW_INDEX unless index_exists?(:agentkit_suggestions, name: NEW_INDEX)
+              name: NEW_INDEX unless index_name_exists?(:agentkit_suggestions, NEW_INDEX)
     add_index :agentkit_suggestions, %i[tenant_key status execution_started_at],
-              name: "idx_agentkit_suggestions_execution" unless index_exists?(:agentkit_suggestions, name: "idx_agentkit_suggestions_execution")
+              name: "idx_agentkit_suggestions_execution" unless index_name_exists?(:agentkit_suggestions, "idx_agentkit_suggestions_execution")
   end
 
   def down
     return unless table_exists?(:agentkit_suggestions)
 
-    remove_index :agentkit_suggestions, name: "idx_agentkit_suggestions_execution" if index_exists?(:agentkit_suggestions, name: "idx_agentkit_suggestions_execution")
-    remove_index :agentkit_suggestions, name: NEW_INDEX if index_exists?(:agentkit_suggestions, name: NEW_INDEX)
+    remove_index :agentkit_suggestions, name: "idx_agentkit_suggestions_execution" if index_name_exists?(:agentkit_suggestions, "idx_agentkit_suggestions_execution")
+    remove_index :agentkit_suggestions, name: NEW_INDEX if index_name_exists?(:agentkit_suggestions, NEW_INDEX)
     add_index :agentkit_suggestions, %i[tenant_key idempotency_key],
-              where: "idempotency_key IS NOT NULL", name: OLD_INDEX unless index_exists?(:agentkit_suggestions, name: OLD_INDEX)
+              where: "idempotency_key IS NOT NULL", name: OLD_INDEX unless index_name_exists?(:agentkit_suggestions, OLD_INDEX)
 
     %i[execution_finished_at execution_started_at execution_error_code lock_version arguments_digest operation_namespace].each do |column|
       remove_column :agentkit_suggestions, column if column_exists?(:agentkit_suggestions, column)
