@@ -49,9 +49,12 @@ module Agentkit
           end
         end
 
-        def decide(id, decision, create_outbox:)
+        def decide(id, decision, create_outbox:, expected_version: nil)
           @mutex.synchronize do
             proposal = raw_fetch(id)
+            if !expected_version.nil? && proposal.lock_version.to_s != expected_version.to_s
+              raise ActionTransitionConflict, "action changed since it was opened"
+            end
             target = decision.decision == "approved" ? "approved" : "rejected"
             StateMachine.validate!(proposal.status, target)
             raise ActionTransitionConflict, "action already has a decision" if @decisions.any? { |row| row.proposal_id == proposal.id }
@@ -217,9 +220,12 @@ module Agentkit
           end
         end
 
-        def decide(id, decision, create_outbox:)
+        def decide(id, decision, create_outbox:, expected_version: nil)
           Agentkit::ActionProposalRecord.transaction do
             row = find_row!(id, nil).lock!
+            if !expected_version.nil? && row.lock_version.to_s != expected_version.to_s
+              raise ActionTransitionConflict, "action changed since it was opened"
+            end
             target = decision.decision == "approved" ? "approved" : "rejected"
             StateMachine.validate!(row.status, target)
             Agentkit::ActionDecisionRecord.create!(attributes(decision, Decision))

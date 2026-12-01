@@ -72,6 +72,8 @@ RSpec.configure do |config|
     Agentkit.config.console.guard = nil
     Agentkit.config.console.principal_resolver = nil
     Agentkit.config.console.payload_guard = nil
+    Agentkit.config.console.action_guard = nil
+    Agentkit.config.console.unattended_run_resolver = nil
     Agentkit.config.a2a.expose      = nil
     Agentkit.config.a2a.hide        = []
     Agentkit.config.telemetry.backends = [:memory]

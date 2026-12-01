@@ -56,10 +56,13 @@ RSpec.describe Agentkit::Harness::UnattendedRun, :integration, :real_concurrency
   before { run.start(**start_args) }
 
   it "requires independent gates, not a worker saying done, and produces a reviewable receipt" do
+    expect(run.active(context: operator).first).to include("id" => "night", "status" => "awaiting_verification")
+    expect(run.active(context: operator).first.keys).to contain_exactly("id", "status", "attempts", "deadline_at")
     expect(check("baseline").dig("state", "status")).to eq("ready")
     expect(work("work-1").dig("state", "status")).to eq("awaiting_verification")
     expect(check("verify-1", status: "passed").dig("state", "status")).to eq("verified")
     expect(run.fetch(id: "night", context: operator)["authorizes"]).to be(false)
+    expect(run.active(context: operator)).to be_empty
     history = run.history(id: "night", context: operator)
     expect(history.size).to eq(3)
     expect(history[1]["worker_claim"]).to include("untrusted")

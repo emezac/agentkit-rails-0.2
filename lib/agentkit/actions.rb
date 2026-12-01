@@ -138,7 +138,7 @@ module Agentkit
         raise
       end
 
-      def decide!(id, decision:, actor:, reason_code: nil, scope: nil)
+      def decide!(id, decision:, actor:, reason_code: nil, scope: nil, expected_version: nil)
         proposal = fetch!(id, scope: scope)
         unless %w[approved rejected].include?(decision.to_s)
           raise ActionTransitionConflict, "decision must be approved or rejected"
@@ -159,7 +159,9 @@ module Agentkit
           approved_arguments_digest: decision.to_s == "approved" ? proposal.arguments_digest : nil,
           policy_version: proposal.policy_version, reason_code: reason_code&.to_s
         )
-        updated, outbox = store.decide(proposal.id, value, create_outbox: decision.to_s == "approved")
+        options = { create_outbox: decision.to_s == "approved" }
+        options[:expected_version] = expected_version unless expected_version.nil?
+        updated, outbox = store.decide(proposal.id, value, **options)
         Audit.record(event_type: "action.decided", status: decision.to_s,
                      payload: audit_payload(updated).merge("actor_digest" => canonical_digest(principal.id)),
                      context: action_context(updated, principal),

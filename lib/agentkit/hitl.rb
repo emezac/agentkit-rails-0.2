@@ -186,14 +186,15 @@ module Agentkit
 
       # ─── Resolve ─────────────────────────────────────────────────────────────
 
-      def approve(id, actor: "human", final_payload: nil, mode: "human", scope: nil)
+      def approve(id, actor: "human", final_payload: nil, mode: "human", scope: nil, expected_version: nil)
         if id.to_s.start_with?("action:")
           raise HITLError, "governed action arguments are immutable after proposal" if final_payload
 
           return Actions.decide!(id.to_s.delete_prefix("action:"), decision: :approved,
-                                 actor: actor, scope: scope)
+                                 actor: actor, scope: scope, expected_version: expected_version)
         end
         suggestion = store.transition(id, from: "pending", to: "approved", scope: scope) do |current|
+          check_review_version!(current, expected_version)
           validate_approval!(current, actor, final_payload)
           edited = !final_payload.nil? && final_payload != current.payload
           current.resolved_at = Time.now
@@ -214,14 +215,15 @@ module Agentkit
         dispatch_execution(suggestion)
       end
 
-      def reject(id, actor: "human", code: nil, note: nil, mode: "human", scope: nil)
+      def reject(id, actor: "human", code: nil, note: nil, mode: "human", scope: nil, expected_version: nil)
         if id.to_s.start_with?("action:")
           return Actions.decide!(id.to_s.delete_prefix("action:"), decision: :rejected,
-                                 actor: actor, reason_code: code || note, scope: scope)
+                                 actor: actor, reason_code: code || note, scope: scope, expected_version: expected_version)
         end
         config = Agentkit.config.hitl
         validate_code!(code, config)
         suggestion = store.transition(id, from: "pending", to: "rejected", scope: scope) do |current|
+          check_review_version!(current, expected_version)
           current.resolved_at = Time.now
           current.metadata = (current.metadata || {}).merge(
             "decision_actor" => actor.to_s, "decision_mode" => mode.to_s
@@ -235,8 +237,9 @@ module Agentkit
         suggestion
       end
 
-      def snooze(id, until_time: nil, actor: "human", scope: nil)
+      def snooze(id, until_time: nil, actor: "human", scope: nil, expected_version: nil)
         store.transition(id, from: "pending", to: "snoozed", scope: scope) do |suggestion|
+          check_review_version!(suggestion, expected_version)
           suggestion.expires_at = until_time || (Time.now + 86_400)
           suggestion.metadata = (suggestion.metadata || {}).merge("snoozed_by" => actor.to_s)
         end
@@ -318,6 +321,12 @@ module Agentkit
       def auto_approve = @auto_approve ||= {}
 
       private
+
+      def check_review_version!(suggestion, expected_version)
+        return if expected_version.nil? || suggestion.lock_version.to_s == expected_version.to_s
+
+        raise DecisionConflict, "suggestion changed since it was opened"
+      end
 
       def canonical_digest(payload)
         normalized = normalize_json(payload)

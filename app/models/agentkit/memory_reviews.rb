@@ -19,10 +19,11 @@ module Agentkit
       proposal
     end
 
-    def approve!(id, actor:, context: nil)
+    def approve!(id, actor:, context: nil, expected_revision: nil)
       ctx = context || Agentkit::Context.resolve
       proposal = scoped(context: ctx).find(id)
       proposal.with_lock do
+        check_revision!(proposal, expected_revision)
         raise Agentkit::ConfigurationError, "proposal is not pending" unless proposal.status == "pending"
 
         memory_context = ctx.tenant_key.nil? ? ctx.derive(tenant_key: "__global__") : ctx
@@ -39,9 +40,10 @@ module Agentkit
       end
     end
 
-    def reject!(id, actor:, context: nil)
+    def reject!(id, actor:, context: nil, expected_revision: nil)
       proposal = scoped(context: context).find(id)
       proposal.with_lock do
+        check_revision!(proposal, expected_revision)
         raise Agentkit::ConfigurationError, "proposal is not pending" unless proposal.status == "pending"
 
         proposal.update!(status: "rejected", reviewed_by: actor, reviewed_at: Time.current)
@@ -74,5 +76,16 @@ module Agentkit
       Agentkit::MemoryProposalRecord.where(tenant_key: scope.tenant_key || "__global__",
                                            account_id: scope.account_id)
     end
+
+    def revision(proposal)
+      Agentkit::Harness.digest([proposal.status, proposal.content, proposal.tags, proposal.source_agent])
+    end
+
+    def check_revision!(proposal, expected)
+      return if expected.nil? || expected == revision(proposal)
+
+      raise Agentkit::ConfigurationError, "memory proposal changed since it was opened"
+    end
+    private_class_method :check_revision!
   end
 end

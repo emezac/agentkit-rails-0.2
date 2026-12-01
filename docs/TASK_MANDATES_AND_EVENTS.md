@@ -50,3 +50,39 @@ end
 This API returns the existing run ID without a routing model call. The host owns worker wake-up and event delivery. Delivery is **at least once** if the host crashes after acceptance and before `mark_consumed!`; the recipient must deduplicate by `event_key` or reconcile before retry. New external requests still require separate host admission. Only one live task may subscribe to a given scoped source/resource/thread. Finished runs do not receive new events.
 
 `TaskEvents.metrics(run_id:, context:)` returns recorded Flow cost, elapsed time, completed human-gate count and event counts. A completed Flow is not proof that the business outcome was verified; the host records that outcome separately. Schedule `TaskEvents.prune_consumed!(before:, context:, authorize:)` to remove consumed event bodies after the host's retention period. The event key and payload digest remain as small tombstones so an old retry cannot be accepted again. Pending events remain until explicitly handled.
+
+## Slack pilot
+
+Configure one workspace and channel. Issue the existing mandate with
+`source: "slack"`, `resource: "WORKSPACE_ID/CHANNEL_ID"`, and the root
+message's Slack timestamp as `thread`. Subscribe its Flow before relaying
+replies. The host approves the initial task and resolves the AgentKit tenant
+and account from its own installation configuration.
+
+```ruby
+slack = Agentkit::SlackEvents.new(
+  signing_secret: Rails.application.credentials.slack_signing_secret,
+  workspace_id: installation.workspace_id,
+  channel_id: installation.channel_id,
+  authorize: ->(_source, resource, thread, _event_id, slack_user, ctx) {
+    SlackSourcePolicy.allowed?(resource: resource, thread: thread, user: slack_user, context: ctx)
+  }
+)
+output = slack.receive(
+  body: request.raw_post,
+  timestamp: request.headers["X-Slack-Request-Timestamp"],
+  signature: request.headers["X-Slack-Signature"],
+  context: connector_context
+)
+```
+
+The host's endpoint returns the `challenge` for Slack URL verification.
+A routed reply returns the existing `run_id` and deduplication key. An
+irrelevant event or an unsubscribed thread returns `nil`. Respond to handled
+events promptly and use the host's worker for delivery. Reject invalid
+signatures or denied users (`Agentkit::PolicyDenied`) and malformed input
+(`ArgumentError`). The adapter verifies the signed raw body and timestamp
+before reading the event. It ingests ordinary human replies in that channel
+as task data. Root messages, bot messages and edits are ignored.
+[Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
+· [Slack Events API](https://docs.slack.dev/apis/events-api/)

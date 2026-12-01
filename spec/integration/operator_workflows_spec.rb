@@ -249,4 +249,115 @@ RSpec.describe "Operator workflows", :integration do
     status, = Rails.application.call(Rack::MockRequest.env_for("/agentkit/attention"))
     expect(status).to eq(200)
   end
+
+  it "shows versioned decisions and active work for the console account" do
+    current = account
+    allow_any_instance_of(Agentkit::ApplicationController).to receive(:current_account).and_return(current)
+    Agentkit.config.console.enabled = true
+    Agentkit.config.console.principal_resolver = -> { "operator:1" }
+    Agentkit.config.console.guard = ->(principal) { principal == "operator:1" }
+    other = account!(name: "Different account")
+    outside = Agentkit::Context.new(account: other, principal: "operator:2")
+    flow = Agentkit::RunRecord.create!(flow_name: "My review flow", run_id: SecureRandom.uuid,
+                                       tenant_key: account.tenant_key, account_id: account.id, status: "waiting_human")
+    Agentkit::RunRecord.create!(flow_name: "Hidden flow", run_id: SecureRandom.uuid,
+                                tenant_key: other.tenant_key, account_id: other.id, status: "running")
+    suggestion = Agentkit::HITL.suggest!(type: "review", title: "Visible review", payload: { "password" => "secret-data" },
+                                         gate_key: "#{flow.run_id}:review", context: context.derive(run_id: flow.run_id))
+    Agentkit::HITL.suggest!(type: "review", title: "Hidden review", context: outside)
+    memory = Agentkit::MemoryReviews.propose!(content: "Visible fact", context: context)
+    Agentkit::MemoryReviews.propose!(content: "Hidden fact", context: outside)
+
+    client = Rack::MockRequest.new(Rails.application)
+    attention = client.get("/agentkit/attention")
+    expect(attention.status).to eq(200)
+    expect(attention.body).to include("Visible review", "Visible fact", "review_version", "review_revision")
+    expect(attention.body).not_to include("Hidden review", "Hidden fact", "secret-data")
+    work = client.get("/agentkit/attention/work")
+    expect(work.status).to eq(200)
+    expect(work.body).to include("My review flow", "Esperando una decisión humana", "Visible review")
+    expect(work.body).not_to include("Hidden flow")
+
+    row = Agentkit::SuggestionRecord.find(suggestion.id)
+    stale = row.lock_version
+    row.update!(description: "Revised proposal")
+    response = client.post("/agentkit/suggestions/#{row.id}/approve",
+                           params: { from: "attention", review_version: stale.to_s })
+    expect(response.status).to eq(302)
+    expect(row.reload.status).to eq("pending")
+    response = client.post("/agentkit/suggestions/#{row.id}/approve",
+                           params: { from: "attention", review_version: row.lock_version.to_s })
+    expect(response.status).to eq(302)
+    expect(row.reload.status).to be_in(%w[approved executed])
+
+    revision = Agentkit::MemoryReviews.revision(memory)
+    memory.update!(content: "Revised fact")
+    response = client.post("/agentkit/memory_proposals/#{memory.id}/approve",
+                           params: { from: "attention", review_revision: revision })
+    expect(response.status).to eq(302)
+    expect(memory.reload.status).to eq("pending")
+  end
+
+  it "ingests only authenticated Slack replies to an existing mandated Flow" do
+    Agentkit::TaskMandate.authorizer = ->(*) { true }
+    thread = "1701234567.000100"
+    mandate = Agentkit::TaskMandate.issue(flow: "OperatorWorkflowFlow", source: "slack", resource: "T123/C456",
+                                          thread: thread, policy_version: "v1", context: context)
+    receipt = Agentkit::Delegations.dispatch!(flow: OperatorWorkflowFlow, input: { message: "review" },
+                                               context: context, mandate: mandate)
+    Agentkit::TaskEvents.subscribe!(run_id: receipt.run_id, context: context)
+    now = Time.utc(2026, 11, 30, 12)
+    adapter = Agentkit::SlackEvents.new(signing_secret: "test", workspace_id: "T123", channel_id: "C456",
+                                        clock: -> { now }, authorize: ->(*args) { args[4] == "U789" })
+    reply = { "type" => "message", "channel" => "C456", "thread_ts" => thread,
+              "ts" => "1701234568.000100", "user" => "U789", "text" => "Latest context" }
+    envelope = { "type" => "event_callback", "team_id" => "T123", "event_id" => "Ev1", "event" => reply }
+    receive = lambda do |event, at = now|
+      raw = JSON.generate(event)
+      signature = "v0=#{OpenSSL::HMAC.hexdigest("SHA256", "test", "v0:#{at.to_i}:#{raw}")}"
+      adapter.receive(body: raw, timestamp: at.to_i.to_s, signature: signature, context: context)
+    end
+    expect(receive.call({ "type" => "url_verification", "challenge" => "test" })).to eq(challenge: "test")
+    expect { receive.call(envelope, now - 301) }.to raise_error(Agentkit::PolicyDenied)
+    expect { adapter.receive(body: "{}", timestamp: now.to_i.to_s, signature: "v0=#{"0" * 64}", context: context) }
+      .to raise_error(Agentkit::PolicyDenied)
+    expect(receive.call(envelope.merge("event" => reply.merge("channel" => "C999")))).to be_nil
+    expect(receive.call(envelope.merge("event" => reply.except("thread_ts")))).to be_nil
+    expect { receive.call(envelope.merge("event" => reply.merge("user" => "U000"))) }.to raise_error(Agentkit::PolicyDenied)
+    accepted = receive.call(envelope)
+    expect(accepted.fetch(:run_id)).to eq(receipt.run_id)
+    expect(receive.call(envelope)).to eq(accepted)
+    expect(Agentkit::TaskEvents.pending(run_id: receipt.run_id, context: context).map { |r| r[:payload]["text"] })
+      .to eq(["Latest context"])
+    expect(Agentkit::RunRecord.where(flow_name: "OperatorWorkflowFlow").count).to eq(1)
+  end
+
+  it "checks the host action guard and reviewed version before recording a decision" do
+    current = account
+    allow_any_instance_of(Agentkit::ApplicationController).to receive(:current_account).and_return(current)
+    reviewer = Agentkit::Principal.new(id: "operator:1", tenant_key: current.tenant_key, permissions: ["review"])
+    Agentkit.config.console.enabled = true
+    Agentkit.config.console.principal_resolver = -> { reviewer }
+    Agentkit.config.console.guard = ->(_principal) { true }
+    attrs = { tenant_key: current.tenant_key, requester_principal_id: "requester:1", required_permission: "review",
+              risk: "low", effect: "internal", status: "open", arguments_digest: "digest",
+              contract_version: "v1", policy_version: "v1", operation_namespace: "test" }
+    visible = Agentkit::ActionProposalRecord.create!(**attrs, public_id: "visible-action", action_type: "Visible action")
+    hidden = Agentkit::ActionProposalRecord.create!(**attrs, public_id: "hidden-action", action_type: "Hidden action")
+    client = Rack::MockRequest.new(Rails.application)
+    decision = { decision: "rejected", review_version: visible.lock_version.to_s }
+    expect(client.get("/agentkit/attention").body).not_to include("Visible action")
+    expect(client.post("/agentkit/attention/actions/#{visible.public_id}", params: decision).status).to eq(404)
+    Agentkit.config.console.action_guard = ->(_principal, proposal, ctx) { ctx.account == current && proposal.id == visible.id }
+    expect(client.get("/agentkit/attention").body).to include("Visible action")
+    expect(client.get("/agentkit/attention").body).not_to include("Hidden action")
+    expect(client.post("/agentkit/attention/actions/#{hidden.public_id}", params: decision).status).to eq(404)
+    visible.update!(policy_version: "v2")
+    expect(client.post("/agentkit/attention/actions/#{visible.public_id}", params: decision).status).to eq(302)
+    expect(visible.reload.status).to eq("open")
+    decision[:review_version] = visible.lock_version.to_s
+    expect(client.post("/agentkit/attention/actions/#{visible.public_id}", params: decision).status).to eq(302)
+    expect(visible.reload.status).to eq("rejected")
+    expect(visible.decision.actor_principal_id).to eq("operator:1")
+  end
 end

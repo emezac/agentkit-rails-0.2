@@ -20,32 +20,42 @@ module Agentkit
     end
 
     def approve
-      final = params[:payload].present? ? params[:payload].to_unsafe_h : nil
+      final = params[:payload].to_unsafe_h if params[:from] != "attention" && params[:payload].present?
       @suggestion = Agentkit::HITL.approve(params[:id].to_i, actor: actor, final_payload: final,
-                                           scope: suggestion_scope)
+                                           scope: suggestion_scope, expected_version: review_version)
       respond_with_suggestion("Aprobada")
+    rescue Agentkit::DecisionConflict
+      redirect_to review_return_path, alert: "La sugerencia cambió. Revísala antes de decidir."
     end
 
     def reject
       @suggestion = Agentkit::HITL.reject(params[:id].to_i, actor: actor,
                                           code: params.require(:code),
-                                          note: params[:note], scope: suggestion_scope)
+                                          note: params[:note], scope: suggestion_scope, expected_version: review_version)
       respond_with_suggestion("Rechazada")
     rescue Agentkit::UnknownRejectionCode => e
-      redirect_to suggestions_path, alert: e.message
+      redirect_to review_return_path, alert: e.message
+    rescue Agentkit::DecisionConflict
+      redirect_to review_return_path, alert: "La sugerencia cambió. Revísala antes de decidir."
     end
 
     def snooze
       @suggestion = Agentkit::HITL.snooze(params[:id].to_i, actor: actor,
-                                           scope: suggestion_scope)
+                                           scope: suggestion_scope, expected_version: review_version)
       respond_with_suggestion("Pospuesta")
+    rescue Agentkit::DecisionConflict
+      redirect_to review_return_path, alert: "La sugerencia cambió. Vuelve a abrirla."
     end
 
     private
 
     def suggestion_scope = Agentkit::Scope.resolve(context: agentkit_context)
+    def review_return_path = params[:from] == "attention" ? attention_path : suggestions_path
+    def review_version = (params.require(:review_version) if params[:from] == "attention")
 
     def respond_with_suggestion(message)
+      return redirect_to attention_path, notice: message if params[:from] == "attention"
+
       respond_to do |format|
         format.turbo_stream do
           render turbo_stream: [

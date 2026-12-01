@@ -1,0 +1,43 @@
+<h2>Trabajo en curso</h2>
+<p><%= link_to "Volver a Atención", attention_path %></p>
+
+<section class="card">
+  <h3>Flujos activos</h3>
+  <% if @flows.empty? %><p class="dim">No hay flujos activos.</p><% end %>
+  <% @flows.each do |flow| %>
+    <p>
+      <%= link_to flow.flow_name, run_path(flow) %>
+      <span class="pill <%= flow.status %>"><%= flow.status %></span>
+      <%= flow.steps_completed %>/<%= flow.steps_total %> pasos
+      <% if flow.status == "waiting_join" %>· Esperando a las ramas<% end %>
+      <% if flow.status == "waiting_human" %>
+        · Esperando una decisión humana
+        <% @gates.fetch(flow.run_id, []).each do |gate| %>
+          · <%= link_to gate.title, suggestion_path(gate) %>
+        <% end %>
+      <% end %>
+    </p>
+  <% end %>
+</section>
+
+<% if @supervised %>
+  <section class="card">
+    <h3>Ejecuciones supervisadas</h3>
+    <% if @supervised.empty? %><p class="dim">No hay ejecuciones supervisadas activas.</p><% end %>
+    <% @supervised.each do |run| %>
+      <p>
+        <%= run.fetch("id") %> · <%= run.fetch("status") %>
+        <% if run["reason"] %>· <%= run["reason"] %> · <%= link_to "Ver escalaciones", attention_path(anchor: "escalations") %><% end %>
+        <% if run["deadline_at"] %>· Límite <%= time_tag Time.iso8601(run["deadline_at"]) %><% end %>
+      </p>
+    <% end %>
+  </section>
+<% end %>
+
+<section class="card">
+  <h3>Próximas rutinas</h3>
+  <% if @routines.empty? %><p class="dim">No hay rutinas programadas.</p><% end %>
+  <% @routines.each do |routine| %>
+    <p><%= link_to routine.name, routines_path %> · <%= time_tag routine.next_run_at %></p>
+  <% end %>
+</section>

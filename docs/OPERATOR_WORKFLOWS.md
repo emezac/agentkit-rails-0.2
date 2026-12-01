@@ -39,8 +39,28 @@ of an ambiguous dispatch.
 
 `/agentkit/attention` combines scoped pending suggestions, failed or
 human-waiting runs, routine issues, memory proposals and operations
-escalations. It is a read-only triage view; decisions continue through each
-subsystem's existing guarded action. The console is off by default.
+escalations. Suggestions and memory proposals can be reviewed on the same page.
+Each form submits the revision the operator saw and uses the original guarded
+decision path. A changed record must be opened again. Recent decisions show
+the recorded status. The console is off by default.
+
+To include governed actions, configure `console.action_guard` with a callback
+receiving the authenticated principal, proposal and context. It must return
+`true` only for actions the operator may see and review in the current
+account. Action records carry a tenant key, so the host supplies the account
+boundary here. The engine also checks the tenant, the principal's capability
+permission and separation of duties. Supply an `Agentkit::Principal` or a
+principal with `agentkit_permissions` from the console's principal resolver.
+Argument previews follow `console.payload_guard`.
+
+## Work in progress
+
+`/agentkit/attention/work` shows active Flows, links to the suggestions
+blocking a human gate, and upcoming routines. To include supervised runs,
+set `console.unattended_run_resolver` to a callable that takes a context
+and returns the host's configured `Harness::UnattendedRun` instance.
+The service enforces its read policy and returns status, reason, deadline and
+attempt count. Terminal escalations remain in the attention inbox.
 
 ## Async delegation
 

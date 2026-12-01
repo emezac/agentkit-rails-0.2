@@ -1,10 +1,66 @@
 <h2>Necesita tu atención</h2>
-<div class="card">
-  <h3>Decisiones humanas (<%= @suggestions.size %>)</h3>
-  <% @suggestions.each do |suggestion| %>
-    <p><%= link_to "Sugerencia ##{suggestion.id}", suggestion_path(suggestion) %> · <%= suggestion.status %></p>
+<p><%= link_to "Ver trabajo en curso", attention_work_path %></p>
+
+<h3>Decisiones humanas (<%= @suggestions.size %>)</h3>
+<% @suggestions.each do |suggestion| %>
+  <article class="card">
+    <h4><%= link_to suggestion.title, suggestion_path(suggestion) %></h4>
+    <span class="pill <%= suggestion.status %>"><%= suggestion.status == "snoozed" ? "Pospuesta" : "Pendiente" %></span>
+    <p class="dim"><%= [suggestion.source_agent, suggestion.priority, suggestion.gate_key].compact.join(" · ") %></p>
+    <% if suggestion.description.present? %><p><%= suggestion.description %></p><% end %>
+    <% if suggestion.expires_at %><p>Vence <%= time_tag suggestion.expires_at %></p><% end %>
+    <% if suggestion.payload.present? %>
+      <details><summary>Datos de la propuesta</summary><pre class="mono"><%= JSON.pretty_generate(agentkit_payload(suggestion.payload)) %></pre></details>
+    <% end %>
+    <% if suggestion.status == "pending" %>
+      <% review = { from: "attention", review_version: suggestion.lock_version } %>
+      <div class="row">
+        <%= button_to "Aprobar", approve_suggestion_path(suggestion), params: review %>
+        <%= button_to "Posponer", snooze_suggestion_path(suggestion), params: review, class: "ghost" %>
+        <%= form_with url: reject_suggestion_path(suggestion), method: :post, local: true, data: { turbo: false } do %>
+          <% review.each do |key, value| %><%= hidden_field_tag key, value %><% end %>
+          <% field = "rejection_code_#{suggestion.id}" %>
+          <%= label_tag field, "Motivo de rechazo" %>
+          <%= select_tag :code, options_for_select(Agentkit.config.hitl.rejection_codes), id: field, required: true, include_blank: true %>
+          <%= button_tag "Rechazar", class: "ghost" %>
+        <% end %>
+      </div>
+    <% end %>
+  </article>
+<% end %>
+<% if @suggestions.empty? %><p class="dim">No hay sugerencias pendientes.</p><% end %>
+
+<% if @action_proposals.any? %>
+  <h3>Acciones gobernadas</h3>
+  <% @action_proposals.each do |proposal| %>
+    <article class="card">
+      <h4><%= proposal.action_type %></h4>
+      <span class="pill <%= proposal.status %>"><%= proposal.status %></span>
+      <p>Riesgo <%= proposal.risk %> · Política <%= proposal.policy_version %></p>
+      <details><summary>Argumentos</summary><pre class="mono"><%= JSON.pretty_generate(agentkit_payload(proposal.arguments)) %></pre></details>
+      <p class="mono">Propuesta <%= proposal.public_id %></p>
+      <% if proposal.status == "open" && (proposal.expires_at.nil? || proposal.expires_at.future?) %>
+        <div class="row">
+          <% if @agentkit_principal && Agentkit::Principal.coerce(@agentkit_principal).id != proposal.requester_principal_id %>
+            <%= button_to "Aprobar", attention_action_path(proposal.public_id),
+                          params: { decision: "approved", review_version: proposal.lock_version } %>
+          <% end %>
+          <%= button_to "Rechazar", attention_action_path(proposal.public_id),
+                        params: { decision: "rejected", review_version: proposal.lock_version }, class: "ghost" %>
+        </div>
+      <% end %>
+    </article>
   <% end %>
-</div>
+<% end %>
+
+<% if @recent_decisions.any? %>
+  <div class="card">
+    <h3>Decisiones recientes</h3>
+    <% @recent_decisions.each do |suggestion| %>
+      <p><%= link_to suggestion.title, suggestion_path(suggestion) %> · <%= suggestion.status %></p>
+    <% end %>
+  </div>
+<% end %>
 <div class="card">
   <h3>Runs bloqueados o fallidos (<%= @runs.size %>)</h3>
   <% @runs.each do |run| %>
@@ -14,16 +70,23 @@
 <div class="card">
   <h3>Rutinas que requieren revisión (<%= @routine_occurrences.size %>)</h3>
   <% @routine_occurrences.each do |occurrence| %>
-    <p><%= link_to occurrence.routine.name, routines_path %> · <%= occurrence.status %> · <%= occurrence.error %></p>
+    <p><%= link_to occurrence.routine.name, routines_path %> · <%= occurrence.status %></p>
   <% end %>
 </div>
-<div class="card">
-  <h3>Memorias propuestas (<%= @memory_proposals.size %>)</h3>
-  <% @memory_proposals.each do |proposal| %>
-    <p><%= link_to "Revisar ##{proposal.id}", memory_proposals_path %> · <%= truncate(proposal.content, length: 100) %></p>
-  <% end %>
-</div>
-<div class="card">
+<h3>Memorias propuestas (<%= @memory_proposals.size %>)</h3>
+<% @memory_proposals.each do |proposal| %>
+  <article class="card">
+    <h4>Memoria #<%= proposal.id %></h4>
+    <p class="dim"><%= [proposal.source_agent, *proposal.tags].compact.join(" · ") %></p>
+    <details><summary>Contenido de la memoria</summary><pre><%= proposal.content %></pre></details>
+    <% review = { from: "attention", review_revision: Agentkit::MemoryReviews.revision(proposal) } %>
+    <div class="row">
+      <%= button_to "Aprobar memoria", approve_memory_proposal_path(proposal), params: review %>
+      <%= button_to "Rechazar memoria", reject_memory_proposal_path(proposal), params: review, class: "ghost" %>
+    </div>
+  </article>
+<% end %>
+<div class="card" id="escalations">
   <h3>Escalaciones (<%= @escalations.size %>)</h3>
   <% @escalations.each do |escalation| %>
     <p><%= escalation.entry_key %> · <%= escalation.status %></p>

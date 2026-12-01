@@ -223,6 +223,17 @@ module Agentkit
           .order(:id).limit(limit).map { |row| check!(row); snapshot(row) }
       end
 
+      def active(context:, limit: 50)
+        guard!("read", context)
+        raise K::InvalidContract, "limit must be 1..100" unless limit.is_a?(Integer) && limit.between?(1, 100)
+
+        rows(context).where("runtime->>'status' IN (?)", %w[ready awaiting_verification working verifying needs_approval])
+          .order(updated_at: :desc, id: :desc).limit(limit).map do |row|
+            check!(row)
+            B.data(row.runtime.slice("status", "reason", "deadline_at", "attempts").merge("id" => row.contract.fetch("id")))
+          end
+      end
+
       def cancel(id:, reason:, context:)
         guard!("cancel", context)
         mutate(id, context) do |row, state|
