@@ -62,6 +62,27 @@ and returns the host's configured `Harness::UnattendedRun` instance.
 The service enforces its read policy and returns status, reason, deadline and
 attempt count. Terminal escalations remain in the attention inbox.
 
+When `console.operational_view` is enabled, supervised run IDs link to the
+read-only run view and its existing access policy.
+
+## Review metrics
+
+`/agentkit/attention/metrics` shows the count, median and 90th percentile
+of time from suggestion creation to human decision in the current account.
+The report compares decisions made directly in Attention, those made in a
+detail view opened from Attention, and those made in Suggestions. It uses up
+to 1,000 recent decisions from the past seven days. Each sample is a completed
+decision, so it measures elapsed time for completed reviews and includes any
+time the suggestion spent waiting for review.
+
+For a pilot, use comparable suggestions and reviewers in the same account
+and alternate the starting page between Attention and Suggestions during the
+same week. Keep a record of each assigned starting page and whether the review
+was completed. Compare completion rates alongside the elapsed times. Record
+whether Attention reviewers needed to open the detail view. The dashboard
+groups completed reviews by where the decision was submitted and omits
+unfinished reviews, so the assignment record is needed to evaluate the pilot.
+
 ## Async delegation
 
 `Agentkit::Delegations.dispatch!(flow: MyFlow, input: { ... }, context: ctx)`

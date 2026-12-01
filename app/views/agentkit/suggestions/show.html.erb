@@ -3,6 +3,9 @@
   <h2 style="margin:8px 0"><%= @suggestion.title %></h2>
   <p class="dim"><%= @suggestion.description %></p>
   <pre class="mono dim"><%= JSON.pretty_generate(agentkit_payload(@suggestion.payload)) %></pre>
+  <% if @from_attention && @suggestion.pending? %>
+    <%= render "agentkit/attention_review", suggestion: @suggestion, surface: "attention_detail" %>
+  <% end %>
 </div>
 
 <%# Provenance: why does this proposal exist? For an imagined scenario this

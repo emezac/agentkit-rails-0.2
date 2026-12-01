@@ -186,7 +186,8 @@ module Agentkit
 
       # ─── Resolve ─────────────────────────────────────────────────────────────
 
-      def approve(id, actor: "human", final_payload: nil, mode: "human", scope: nil, expected_version: nil)
+      def approve(id, actor: "human", final_payload: nil, mode: "human", scope: nil, expected_version: nil,
+                  review_surface: nil)
         if id.to_s.start_with?("action:")
           raise HITLError, "governed action arguments are immutable after proposal" if final_payload
 
@@ -199,7 +200,7 @@ module Agentkit
           edited = !final_payload.nil? && final_payload != current.payload
           current.resolved_at = Time.now
           current.metadata = (current.metadata || {}).merge(
-            "decision_actor" => actor.to_s, "decision_mode" => mode.to_s
+            "decision_actor" => actor.to_s, "decision_mode" => mode.to_s, "review_surface" => review_surface
           )
 
           # The ledger write participates in the same transaction/critical
@@ -215,7 +216,8 @@ module Agentkit
         dispatch_execution(suggestion)
       end
 
-      def reject(id, actor: "human", code: nil, note: nil, mode: "human", scope: nil, expected_version: nil)
+      def reject(id, actor: "human", code: nil, note: nil, mode: "human", scope: nil, expected_version: nil,
+                 review_surface: nil)
         if id.to_s.start_with?("action:")
           return Actions.decide!(id.to_s.delete_prefix("action:"), decision: :rejected,
                                  actor: actor, reason_code: code || note, scope: scope, expected_version: expected_version)
@@ -226,7 +228,7 @@ module Agentkit
           check_review_version!(current, expected_version)
           current.resolved_at = Time.now
           current.metadata = (current.metadata || {}).merge(
-            "decision_actor" => actor.to_s, "decision_mode" => mode.to_s
+            "decision_actor" => actor.to_s, "decision_mode" => mode.to_s, "review_surface" => review_surface
           )
           ledger.record(current, decision: "rejected", actor: actor, mode: mode,
                                   rejection_code: code, rejection_note: note, required: true)

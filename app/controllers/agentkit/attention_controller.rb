@@ -36,6 +36,20 @@ module Agentkit
       render template: "agentkit/attention_work"
     end
 
+    def metrics
+      surface = Arel.sql("agentkit_suggestions.metadata->>'review_surface'")
+      decisions = Agentkit::DecisionRecord.human.since(7.days.ago).joins(:suggestion)
+                                           .where(agentkit_suggestions: scope_filters)
+                                           .where(decision: %w[accepted edited rejected])
+                                           .where(surface.in(%w[attention attention_detail suggestions]))
+                                           .where.not(time_to_decision_s: nil)
+                                           .order(created_at: :desc, id: :desc).limit(1_000)
+                                           .pluck(surface, :time_to_decision_s)
+      @review_metrics = decisions.group_by(&:first)
+                                 .transform_values { |rows| Agentkit::Telemetry::Stats.from(rows.map(&:last)) }
+      render template: "agentkit/attention_metrics"
+    end
+
     def decide_action
       proposal = action_rows.find_by(public_id: params[:id])
       return head(:not_found) unless proposal && action_visible?(proposal)

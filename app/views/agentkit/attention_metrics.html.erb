@@ -1,0 +1,20 @@
+<h2>Métricas de revisión</h2>
+<p><%= link_to "Volver a Atención", attention_path %></p>
+<p class="dim">Últimos siete días · Hasta 1,000 decisiones humanas registradas.</p>
+<div class="card">
+  <table>
+    <thead>
+      <tr><th scope="col">Dónde se decidió</th><th scope="col">Decisiones</th>
+        <th scope="col">Mediana desde la propuesta</th><th scope="col">Percentil 90</th></tr>
+    </thead>
+    <tbody>
+      <% { "attention" => "Directamente en Atención", "attention_detail" => "Después de abrir el detalle",
+           "suggestions" => "Bandeja de sugerencias" }.each do |surface, title| %>
+        <% stats = @review_metrics[surface] %>
+        <tr><th scope="row"><%= title %></th><td><%= stats&.n || 0 %></td>
+          <td><%= stats ? "#{stats.p50.round}s" : "—" %></td>
+          <td><%= stats ? "#{stats.p90.round}s" : "—" %></td></tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

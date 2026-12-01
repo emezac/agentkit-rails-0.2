@@ -7,6 +7,8 @@ module Agentkit
   #   * rejecting requires a code from the closed taxonomy, which is what turns
   #     a rejection into an improvement signal instead of a dead string.
   class SuggestionsController < ApplicationController
+    ATTENTION_SURFACES = %w[attention attention_detail].freeze
+
     def index
       @scope       = { tenant_key: agentkit_context.tenant_key }.compact
       @suggestions = Agentkit::HITL.pending(@scope)
@@ -17,12 +19,14 @@ module Agentkit
     def show
       @suggestion = Agentkit::HITL.fetch!(params[:id].to_i, scope: @scope || suggestion_scope)
       @provenance = provenance_for(@suggestion)
+      @from_attention = params[:from] == "attention"
     end
 
     def approve
-      final = params[:payload].to_unsafe_h if params[:from] != "attention" && params[:payload].present?
+      final = params[:payload].to_unsafe_h if !attention_review? && params[:payload].present?
       @suggestion = Agentkit::HITL.approve(params[:id].to_i, actor: actor, final_payload: final,
-                                           scope: suggestion_scope, expected_version: review_version)
+                                           scope: suggestion_scope, expected_version: review_version,
+                                           review_surface: review_surface)
       respond_with_suggestion("Aprobada")
     rescue Agentkit::DecisionConflict
       redirect_to review_return_path, alert: "La sugerencia cambió. Revísala antes de decidir."
@@ -31,7 +35,8 @@ module Agentkit
     def reject
       @suggestion = Agentkit::HITL.reject(params[:id].to_i, actor: actor,
                                           code: params.require(:code),
-                                          note: params[:note], scope: suggestion_scope, expected_version: review_version)
+                                          note: params[:note], scope: suggestion_scope, expected_version: review_version,
+                                          review_surface: review_surface)
       respond_with_suggestion("Rechazada")
     rescue Agentkit::UnknownRejectionCode => e
       redirect_to review_return_path, alert: e.message
@@ -50,19 +55,23 @@ module Agentkit
     private
 
     def suggestion_scope = Agentkit::Scope.resolve(context: agentkit_context)
-    def review_return_path = params[:from] == "attention" ? attention_path : suggestions_path
-    def review_version = (params.require(:review_version) if params[:from] == "attention")
+    def attention_review? = ATTENTION_SURFACES.include?(params[:from])
+    def review_return_path = attention_review? ? attention_path : suggestions_path
+    def review_version = (params.require(:review_version) if attention_review?)
+    def review_surface = attention_review? ? params[:from] : "suggestions"
 
     def respond_with_suggestion(message)
-      return redirect_to attention_path, notice: message if params[:from] == "attention"
+      return redirect_to attention_path, notice: message if attention_review?
 
       respond_to do |format|
-        format.turbo_stream do
-          render turbo_stream: [
-            turbo_stream.remove("suggestion_#{@suggestion.id}"),
-            turbo_stream.replace("agentkit-flash", partial: "agentkit/shared/flash",
-                                                   locals: { message: message })
-          ]
+        if Mime::Type.lookup_by_extension(:turbo_stream)
+          format.turbo_stream do
+            render turbo_stream: [
+              turbo_stream.remove("suggestion_#{@suggestion.id}"),
+              turbo_stream.replace("agentkit-flash", partial: "agentkit/shared/flash",
+                                                     locals: { message: message })
+            ]
+          end
         end
         format.html { redirect_to suggestions_path, notice: message }
       end
@@ -74,7 +83,7 @@ module Agentkit
       memory_id = suggestion.payload["memory_id"]
       memory    = memory_id && Agentkit::Memory.find(memory_id)
       {
-        audit: Agentkit::Audit.entries(run_id: suggestion.run_id).last(20),
+        audit: suggestion.run_id.present? ? Agentkit::Audit.entries(run_id: suggestion.run_id, scope: suggestion_scope).last(20) : [],
         memory: memory && Agentkit::Audit.provenance(memory)
       }
     end

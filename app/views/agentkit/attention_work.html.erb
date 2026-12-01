@@ -26,7 +26,12 @@
     <% if @supervised.empty? %><p class="dim">No hay ejecuciones supervisadas activas.</p><% end %>
     <% @supervised.each do |run| %>
       <p>
-        <%= run.fetch("id") %> · <%= run.fetch("status") %>
+        <% if Agentkit.config.console.operational_view.respond_to?(:call) %>
+          <%= link_to run.fetch("id"), operational_run_path(run.fetch("id")) %>
+        <% else %>
+          <%= run.fetch("id") %>
+        <% end %>
+        · <%= run.fetch("status") %>
         <% if run["reason"] %>· <%= run["reason"] %> · <%= link_to "Ver escalaciones", attention_path(anchor: "escalations") %><% end %>
         <% if run["deadline_at"] %>· Límite <%= time_tag Time.iso8601(run["deadline_at"]) %><% end %>
       </p>

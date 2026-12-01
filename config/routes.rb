@@ -5,6 +5,7 @@ Agentkit::Engine.routes.draw do
 
   get "attention", to: "attention#index", as: :attention
   get "attention/work", to: "attention#work", as: :attention_work
+  get "attention/metrics", to: "attention#metrics", as: :attention_metrics
   post "attention/actions/:id", to: "attention#decide_action", as: :attention_action
   resources :routines, only: %i[index create] do
     member do

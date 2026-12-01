@@ -1,0 +1,12 @@
+<% review = { from: surface, review_version: suggestion.lock_version } %>
+<div class="row">
+  <%= button_to "Aprobar", approve_suggestion_path(suggestion.id), params: review %>
+  <%= button_to "Posponer", snooze_suggestion_path(suggestion.id), params: review, class: "ghost" %>
+  <%= form_with url: reject_suggestion_path(suggestion.id), method: :post, local: true, data: { turbo: false } do %>
+    <% review.each do |key, value| %><%= hidden_field_tag key, value %><% end %>
+    <% field = "rejection_code_#{suggestion.id}" %>
+    <%= label_tag field, "Motivo de rechazo" %>
+    <%= select_tag :code, options_for_select(Agentkit.config.hitl.rejection_codes), id: field, required: true, include_blank: true %>
+    <%= button_tag "Rechazar", class: "ghost" %>
+  <% end %>
+</div>

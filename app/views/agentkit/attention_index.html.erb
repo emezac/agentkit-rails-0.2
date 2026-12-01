@@ -1,10 +1,10 @@
 <h2>Necesita tu atención</h2>
-<p><%= link_to "Ver trabajo en curso", attention_work_path %></p>
+<p><%= link_to "Ver trabajo en curso", attention_work_path %> · <%= link_to "Métricas de revisión", attention_metrics_path %></p>
 
 <h3>Decisiones humanas (<%= @suggestions.size %>)</h3>
 <% @suggestions.each do |suggestion| %>
   <article class="card">
-    <h4><%= link_to suggestion.title, suggestion_path(suggestion) %></h4>
+    <h4><%= link_to suggestion.title, suggestion_path(suggestion, from: "attention") %></h4>
     <span class="pill <%= suggestion.status %>"><%= suggestion.status == "snoozed" ? "Pospuesta" : "Pendiente" %></span>
     <p class="dim"><%= [suggestion.source_agent, suggestion.priority, suggestion.gate_key].compact.join(" · ") %></p>
     <% if suggestion.description.present? %><p><%= suggestion.description %></p><% end %>
@@ -13,18 +13,7 @@
       <details><summary>Datos de la propuesta</summary><pre class="mono"><%= JSON.pretty_generate(agentkit_payload(suggestion.payload)) %></pre></details>
     <% end %>
     <% if suggestion.status == "pending" %>
-      <% review = { from: "attention", review_version: suggestion.lock_version } %>
-      <div class="row">
-        <%= button_to "Aprobar", approve_suggestion_path(suggestion), params: review %>
-        <%= button_to "Posponer", snooze_suggestion_path(suggestion), params: review, class: "ghost" %>
-        <%= form_with url: reject_suggestion_path(suggestion), method: :post, local: true, data: { turbo: false } do %>
-          <% review.each do |key, value| %><%= hidden_field_tag key, value %><% end %>
-          <% field = "rejection_code_#{suggestion.id}" %>
-          <%= label_tag field, "Motivo de rechazo" %>
-          <%= select_tag :code, options_for_select(Agentkit.config.hitl.rejection_codes), id: field, required: true, include_blank: true %>
-          <%= button_tag "Rechazar", class: "ghost" %>
-        <% end %>
-      </div>
+      <%= render "agentkit/attention_review", suggestion: suggestion, surface: "attention" %>
     <% end %>
   </article>
 <% end %>

@@ -360,4 +360,47 @@ RSpec.describe "Operator workflows", :integration do
     expect(visible.reload.status).to eq("rejected")
     expect(visible.decision.actor_principal_id).to eq("operator:1")
   end
+
+  it "measures durable human decisions by review surface within the current account" do
+    current = account
+    allow_any_instance_of(Agentkit::ApplicationController).to receive(:current_account).and_return(current)
+    Agentkit.config.console.enabled = true
+    Agentkit.config.console.principal_resolver = -> { "operator:1" }
+    Agentkit.config.console.guard = ->(_principal) { true }
+    client = Rack::MockRequest.new(Rails.application)
+    direct = Agentkit::HITL.suggest!(type: "review", title: "Direct review", context: context)
+    detailed = Agentkit::HITL.suggest!(type: "review", title: "Detailed review", context: context)
+    standalone = Agentkit::HITL.suggest!(type: "review", title: "Standalone review", context: context)
+    [direct, detailed, standalone].each do |suggestion|
+      Agentkit::SuggestionRecord.find(suggestion.id).update!(created_at: 30.seconds.ago)
+    end
+
+    attention = Nokogiri::HTML(client.get("/agentkit/attention").body)
+    detail_link = attention.at_css("a[href='/agentkit/suggestions/#{detailed.id}?from=attention']")
+    detail = Nokogiri::HTML(client.get(detail_link["href"]).body)
+    suggestions = Nokogiri::HTML(client.get("/agentkit/suggestions").body)
+    [[direct, attention, "attention"], [detailed, detail, "attention_detail"],
+     [standalone, suggestions, "suggestions"]].each do |suggestion, page, surface|
+      form = page.at_css("form[action='/agentkit/suggestions/#{suggestion.id}/reject']")
+      fields = form.css("input[type=hidden][name]").to_h { |field| [field["name"], field["value"]] }
+      response = client.post(form["action"], params: fields.merge("code" => "wrong_target"))
+      expect(response.status).to eq(302)
+      expect(Agentkit::SuggestionRecord.find(suggestion.id).metadata["review_surface"]).to eq(surface)
+    end
+
+    automatic = Agentkit::HITL.suggest!(type: "review", title: "Automatic review", context: context)
+    Agentkit.with_context(context) do
+      Agentkit::HITL.reject(automatic.id, actor: "agent", mode: "auto", code: :wrong_target, review_surface: "attention")
+    end
+    other_context = Agentkit::Context.new(account: account!(name: "Other account"), principal: "operator:2")
+    outside = Agentkit::HITL.suggest!(type: "review", title: "Other review", context: other_context)
+    Agentkit.with_context(other_context) do
+      Agentkit::HITL.reject(outside.id, actor: "operator:2", code: :wrong_target, review_surface: "attention")
+    end
+    response = client.get("/agentkit/attention/metrics")
+    expect(response.status).to eq(200)
+    rows = Nokogiri::HTML(response.body).css("tbody tr").map { |row| row.css("td").map(&:text) }
+    expect(rows.map(&:first)).to eq(%w[1 1 1])
+    expect(rows.flat_map { |row| row.drop(1) }).to all(match(/\A\d+s\z/))
+  end
 end
