@@ -135,14 +135,20 @@ RSpec.describe Agentkit::Harness::GovernedStudy do
   end
 
   it "bounds tasks and persisted evidence" do
-    Agentkit.config.harness.max_study_tasks = 5
+    settings = Agentkit.config.harness
+    task_limit = settings.max_study_tasks
+    checkpoint_limit = settings.max_checkpoint_bytes
+    settings.max_study_tasks = 5
     expect { build_study }.to raise_error(Agentkit::HarnessExperimentError, /task limit/)
-    Agentkit.config.harness.max_study_tasks = 200
+    settings.max_study_tasks = task_limit
     study = build_study
     selection, holdout = study_evidence(study)
-    Agentkit.config.harness.max_checkpoint_bytes = 10
+    settings.max_checkpoint_bytes = 10
     expect { study.submit!(target: "support", selection: selection, holdout_worlds: holdout) }
       .to raise_error(Agentkit::HarnessPersistenceError, /byte limit/)
+  ensure
+    settings.max_study_tasks = task_limit
+    settings.max_checkpoint_bytes = checkpoint_limit
   end
 
   it "rejects stale promotion atomically in the memory store" do

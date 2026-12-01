@@ -519,14 +519,18 @@ RSpec.describe Agentkit::Harness::Organization::TeamBlueprint do
   end
 
   it "rejects open output schemas and oversized serialized blueprints" do
+    settings = Agentkit.config.harness
+    checkpoint_limit = settings.max_checkpoint_bytes
     attrs = attributes
     attrs[:output_contract] = output_contract.merge(additionalProperties: true)
     expect { described_class.new(**attrs) }
       .to raise_error(Agentkit::HarnessExperimentError, /closed object/)
 
-    Agentkit.config.harness.max_checkpoint_bytes = 10
+    settings.max_checkpoint_bytes = 10
     expect { described_class.new(**attributes) }
       .to raise_error(Agentkit::HarnessPersistenceError, /checkpoint byte limit/)
+  ensure
+    settings.max_checkpoint_bytes = checkpoint_limit
   end
 
   it "rejects malformed nested schemas and raw embedded contract metadata" do

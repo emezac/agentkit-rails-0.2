@@ -146,7 +146,7 @@ RSpec.describe "Engine boot", :integration do
 
       indexes = ActiveRecord::Base.connection.indexes(:agentkit_memories).map(&:name)
       has_vectors = ENV["AGENTKIT_PGVECTOR"] != "absent"
-      expect(ActiveRecord::Base.connection.extension_enabled?("vector")).to eq(has_vectors)
+      expect(!!ActiveRecord::Base.connection.extension_enabled?("vector")).to eq(has_vectors)
       expect(columns.include?("embedding")).to eq(has_vectors)
       expect(indexes.include?("idx_agentkit_memories_embedding")).to eq(has_vectors)
     end
