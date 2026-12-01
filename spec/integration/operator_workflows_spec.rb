@@ -87,7 +87,7 @@ RSpec.describe "Operator workflows", :integration do
       .to raise_error(ActiveRecord::ReadOnlyRecord)
   end
 
-  it "does not embed an archived review proposal during a later batch flush" do
+  it "does not embed an archived review proposal during a later batch flush", :pgvector do
     Agentkit.config.memory.embedding.policy = :batched
     Agentkit.config.memory.embedding.batch_size = 100
     proposal = Agentkit::MemoryReviews.propose!(content: "temporary fact", context: context)

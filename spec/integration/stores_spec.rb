@@ -18,8 +18,8 @@ RSpec.describe "ActiveRecord adapters", :integration do
 
       row = Agentkit::MemoryRecord.find(record.id)
       expect(row.content).to include("warm undertone")
-      expect(row.embedding_status).to eq("none")   # stored, not vectorised
-      expect(row.embedding).to be_nil
+      expect(row.embedding_status).to eq(ENV["AGENTKIT_PGVECTOR"] == "absent" ? "skipped" : "none")
+      expect(Agentkit::Memory.find(row.id).embedding).to be_nil
       expect(row.tenant_key).to eq(account.tenant_key)
       expect(row.content_hash).to be_present
     end
@@ -38,7 +38,7 @@ RSpec.describe "ActiveRecord adapters", :integration do
       expect(fake_llm.embed_count).to eq(before_calls)
     end
 
-    it "writes a real pgvector column and searches it" do
+    it "writes a real pgvector column and searches it", :pgvector do
       account = account!
       Agentkit.config.memory.embedding.policy = :immediate
 
@@ -59,6 +59,25 @@ RSpec.describe "ActiveRecord adapters", :integration do
       expect(hits.size).to eq(1)
     ensure
       Agentkit.config.memory.embedding.policy = :on_promotion
+    end
+
+    it "stores and searches memory and a RAG corpus without vector columns or embedding calls", :without_pgvector do
+      account = account!
+      Agentkit.config.memory.level = :hybrid
+      before_calls = fake_llm.embed_count
+
+      with_account(account) do
+        Agentkit::Memory.store("coral sample invoice", embed: :now)
+        recall = Agentkit::Memory.recall("coral", mode: :semantic)
+        expect(recall.map(&:content)).to eq(["coral sample invoice"])
+
+        index = Agentkit::RAG::Indexer.new(corpus_name: "catalog").index_corpus("coral example fabric")
+        expect(index.fetch(:vectors)).to eq(0)
+        hits = Agentkit::RAG.retrieve("coral", corpus_name: "catalog")
+        expect(hits).to include(a_hash_including("retrieval_strategy" => "keyword_only"))
+      end
+
+      expect(fake_llm.embed_count).to eq(before_calls)
     end
 
     it "excludes imagined scenarios from a normal recall at the SQL level" do

@@ -23,6 +23,12 @@ end
 DummySchema.load!
 
 RSpec.configure do |config|
+  if ENV["AGENTKIT_PGVECTOR"] == "absent"
+    config.filter_run_excluding(pgvector: true)
+  else
+    config.filter_run_excluding(without_pgvector: true)
+  end
+
   config.before(:suite) { DummySchema.truncate! }
 
   # Each example runs inside a transaction that is rolled back, so state never
@@ -61,7 +67,7 @@ RSpec.configure do |config|
     Agentkit.config.exploration.daily_world_limit = nil
     Agentkit.config.exploration.daily_attempt_limit = nil
     Agentkit.config.exploration.quota_resolver = nil
-    Agentkit.config.memory.level    = :hybrid
+    Agentkit.config.memory.level    = ENV["AGENTKIT_PGVECTOR"] == "absent" ? :keyword : :hybrid
     Agentkit.config.memory.embedding.policy = :on_promotion
     Agentkit.config.audit.store     = :active_record
     Agentkit.config.audit.failure_mode = :best_effort

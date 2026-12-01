@@ -139,13 +139,16 @@ RSpec.describe "Engine boot", :integration do
       )
     end
 
-    it "builds the keyword search column and the partial vector index" do
+    it "builds keyword search and matches the vector schema to the selected database profile" do
       columns = ActiveRecord::Base.connection.columns(:agentkit_memories).map(&:name)
       expect(columns).to include("search_vector", "content_hash", "ontological_type",
                                  "superseded_by_id", "derived_from_memory_id")
 
       indexes = ActiveRecord::Base.connection.indexes(:agentkit_memories).map(&:name)
-      expect(indexes).to include("idx_agentkit_memories_embedding")
+      has_vectors = ENV["AGENTKIT_PGVECTOR"] != "absent"
+      expect(ActiveRecord::Base.connection.extension_enabled?("vector")).to eq(has_vectors)
+      expect(columns.include?("embedding")).to eq(has_vectors)
+      expect(indexes.include?("idx_agentkit_memories_embedding")).to eq(has_vectors)
     end
 
     it "enforces the (run_id, step_key) uniqueness the engine relies on" do

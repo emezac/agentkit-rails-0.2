@@ -172,6 +172,7 @@ module Agentkit
 
       class ActiveRecordStore < Base
         def model = Agentkit::MemoryRecord
+        def supports_vectors? = model.columns_hash.key?("embedding")
 
         def insert(record)
           row = model.create!(to_columns(record))
@@ -216,6 +217,8 @@ module Agentkit
         end
 
         def pending_embedding(limit:, scope: {})
+          return [] unless supports_vectors?
+
           scoped(scope).where(status: %w[raw embedded consolidated], embedding_status: "pending")
                        .order(:created_at).limit(limit).map { |r| wrap(r) }
         end
@@ -237,6 +240,8 @@ module Agentkit
         # the ORDER BY string, which is both an injection surface and a way to
         # miss the index.
         def vector_search(vector, scope: {}, limit: 5, threshold: 0.3, candidates: nil)
+          return [] unless supports_vectors?
+
           literal = "[#{vector.join(',')}]"
           relation = candidates ? scoped(scope).where(id: candidates.map(&:id)) : scoped(scope)
           rows = relation
@@ -280,6 +285,8 @@ module Agentkit
 
         # pgvector's wire format is "[0.1,0.2,…]".
         def encode_vector(attrs)
+          return attrs.except(:embedding, "embedding") unless supports_vectors?
+
           value = attrs[:embedding] || attrs["embedding"]
           return attrs unless value.is_a?(Array)
 

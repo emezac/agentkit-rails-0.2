@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: ${{ matrix.pgvector == 'present' && 'pgvector/pgvector:pg16' || 'postgres:16' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: agentkit_test
@@ -30,7 +30,7 @@ jobs:
           --health-timeout 5s --health-retries 5
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/agentkit_test
-      RAILS_VERSION: ${{ matrix.rails }}
+      RAILS_VERSION: "~> ${{ matrix.rails }}.0"
       AGENTKIT_PGVECTOR: ${{ matrix.pgvector }}
     steps:
       - uses: actions/checkout@v4

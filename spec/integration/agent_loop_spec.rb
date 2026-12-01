@@ -31,8 +31,9 @@ RSpec.describe "Progressive loop integration", :integration do
     expect(Agentkit::MemoryRecord.where(tenant_key: context.tenant_key,
       memory_type: %w[agent_task_note agent_episode]).pluck(:content).join).not_to include(
         "PRIVATE USER INPUT", "PRIVATE FINAL ANSWER")
-    expect(Agentkit::MemoryRecord.where(tenant_key: context.tenant_key,
-      memory_type: %w[agent_task_note agent_episode]).where.not(embedding: nil)).to be_empty
+    rows = Agentkit::MemoryRecord.where(tenant_key: context.tenant_key, memory_type: %w[agent_task_note agent_episode])
+    expect(rows.pluck(:embedding_status)).to all(be_in(%w[none skipped]))
+    expect(rows.where.not(embedding: nil)).to be_empty if Agentkit::MemoryRecord.column_names.include?("embedding")
   end
 
   it "evaluates actual progressive loops through the governed task-completion gate" do

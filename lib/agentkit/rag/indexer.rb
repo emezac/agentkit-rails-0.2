@@ -64,6 +64,8 @@ module Agentkit
       end
 
       def generate_embeddings(texts)
+        return [] if store.respond_to?(:supports_vectors?) && !store.supports_vectors?
+
         return Array.new(texts.size) { nil } if Agentkit.config.memory.level == :keyword
 
         texts.map do |txt|

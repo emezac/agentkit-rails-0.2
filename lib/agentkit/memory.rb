@@ -54,7 +54,7 @@ module Agentkit
                 ontological_type: "real", ttl: nil, retention: nil, pinned: false,
                 pin_reason: nil, embed: nil, metadata: {}, context: nil)
         ctx    = context || Context.resolve
-        config = ctx.config.memory
+        config = memory_config_for_store(ctx.config.memory)
         return nil unless config.writes?
         if pinned && pin_reason.to_s.strip.empty?
           raise ArgumentError, "pin_reason is required when storing a pinned memory"
@@ -91,7 +91,7 @@ module Agentkit
       # buys the vector — and it is called by the dreaming consolidation, by
       # repeated recalls, and by domain code that knows something matters.
       def promote!(record, reason: nil, context: nil)
-        config = (context || Context.resolve).config.memory
+        config = memory_config_for_store((context || Context.resolve).config.memory)
         record.promoted_at = Time.now
         store_backend.update(record.id, promoted_at: record.promoted_at)
         embedder.apply(record, Policy.decide(record, config, override: :batch), config) unless record.embedded?
@@ -129,7 +129,7 @@ module Agentkit
       def recall(query, k: nil, threshold: nil, types: nil, tags: nil, mode: nil,
                  include: nil, embed_query: true, agent: nil, since: nil, until: nil, context: nil)
         ctx    = context || Context.resolve
-        config = ctx.config.memory
+        config = memory_config_for_store(ctx.config.memory)
         k      ||= config.default_k
         effective = Policy.retrieval_mode(config, requested: mode)
         scope  = base_scope(ctx, types: types, tags: tags, include: include)
@@ -267,6 +267,12 @@ module Agentkit
       end
 
       private
+
+      def memory_config_for_store(config)
+        return config unless config.vectors? && store_backend.respond_to?(:supports_vectors?) && !store_backend.supports_vectors?
+
+        config.with(level: :keyword)
+      end
 
       def memory_scope(filters = nil)
         raw = filters || {}

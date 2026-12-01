@@ -158,11 +158,14 @@ module Agentkit
           Agentkit::KnowledgeChunkRecord
         end
 
+        def supports_vectors? = model.columns_hash.key?("embedding")
+
         def insert_chunks(corpus_name, chunks, embeddings: [], tenant_key: nil, account_id: nil)
-          validate_embedding_dimensions!(embeddings)
+          vectors = supports_vectors?
+          validate_embedding_dimensions!(embeddings) if vectors
           rows = chunks.each_with_index.map do |c, i|
             emb = embeddings[i]
-            {
+            row = {
               corpus_name:   corpus_name.to_s,
               tenant_key:    tenant_key,
               account_id:    account_id,
@@ -173,10 +176,11 @@ module Agentkit
               source:        c["source"] || c[:source],
               chunk_index:   c["chunk_index"] || c[:chunk_index] || 0,
               metadata:      c["metadata"] || c[:metadata] || {},
-              embedding:     emb ? "[#{emb.join(',')}]" : nil,
               created_at:    Time.now,
               updated_at:    Time.now
             }
+            row[:embedding] = emb ? "[#{emb.join(',')}]" : nil if vectors
+            row
           end
 
           model.insert_all(rows) if rows.any?
@@ -197,6 +201,8 @@ module Agentkit
         end
 
         def vector_search(corpus_name, vector, limit: 5, threshold: 0.3, filter: {}, tenant_key: nil, account_id: nil)
+          return [] unless supports_vectors?
+
           literal = "[#{vector.join(',')}]"
           rel = tenant_relation(tenant_key, account_id).where(corpus_name: corpus_name.to_s).where.not(embedding: nil)
           rel = rel.where(chapter_index: filter[:chapter_index]) if filter[:chapter_index]

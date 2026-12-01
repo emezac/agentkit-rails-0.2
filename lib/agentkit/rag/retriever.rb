@@ -149,6 +149,8 @@ module Agentkit
       end
 
       def query_vector(query)
+        return nil if store.respond_to?(:supports_vectors?) && !store.supports_vectors?
+
         Memory.embedder.query_vector(query, Agentkit.config.memory)
       rescue StandardError
         nil

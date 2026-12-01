@@ -13,7 +13,6 @@ group :development, :test do
   gem "rails", ENV.fetch("RAILS_VERSION", ">= 7.1")
   gem "pg", ">= 1.5"
   gem "pgvector", ">= 0.2" unless ENV["AGENTKIT_PGVECTOR"] == "absent"
-  gem "numo-narray"
   gem "pdf-reader"
   gem "rubyzip"
   # Conformance tests exercise the optional adapter against the official SDK.

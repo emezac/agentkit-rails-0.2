@@ -1,9 +1,10 @@
 # frozen_string_literal: true
 
 require "active_record/railtie"
-# Registers the `vector` column type with the Postgres adapter. Without it the
-# migration cannot declare the embedding column and AR reads it back as a String.
-require "pgvector"
+require "fileutils"
+# The migrations only add vector columns when both profiles' prerequisites
+# are available: the Ruby adapter and the PostgreSQL extension.
+require "pgvector" unless ENV["AGENTKIT_PGVECTOR"] == "absent"
 require "action_controller/railtie"
 require "active_job/railtie"
 
@@ -29,7 +30,9 @@ module Dummy
     config.load_defaults 7.1 if config.respond_to?(:load_defaults)
 
     config.secret_key_base = "dummy-secret-key-base-for-integration-specs"
-    config.logger = Logger.new(File.expand_path("../log/test.log", __dir__))
+    log_path = File.expand_path("../log/test.log", __dir__)
+    FileUtils.mkdir_p(File.dirname(log_path))
+    config.logger = Logger.new(log_path)
     config.log_level = :warn
     config.active_support.to_time_preserves_timezone = :zone
 
