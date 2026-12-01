@@ -1,0 +1,81 @@
+{
+  "behaviors": [
+    {
+      "id": "durable_dispatch",
+      "title": "Recover initial asynchronous Flow dispatch",
+      "summary": "Persist the run and initial advance together, then publish through a recoverable queue hand-off. Routine occurrences link to the same run before publication.",
+      "terms": ["dispatch", "outbox", "publish", "publication", "enqueue", "queue", "routine", "occurrence", "despacho", "encolar", "cola", "rutina"],
+      "failure_paths": ["A rolled-back caller transaction leaves neither the run nor its intent.", "A lost publication or expired publisher claim leaves eligible work; replayed advance jobs reuse persisted checkpoints.", "With durable dispatch disabled, the dispatcher retains the original direct enqueue path."],
+      "state": [
+        { "name": "Flow run and dispatch intent", "reads": ["publish", "advance"], "writes": ["persist", "intent_schema"] },
+        { "name": "Intent claim and retry time", "reads": ["due", "publish"], "writes": ["intent_schema", "publish"] },
+        { "name": "Occurrence status and Flow run ID", "reads": ["routine_lock"], "writes": ["routine_receipt"] }
+      ],
+      "anchors": [
+        { "id": "persist", "path": "lib/agentkit/flow.rb", "symbol": "Agentkit::Flow.perform_later", "why": "Creates the run and intent together and defers enqueue inside a caller transaction.", "sha256": "3e0271665a42741dc59727c8e52ddf747af89120cc822177d3fe09eb01bb6882" },
+        { "id": "publish", "path": "app/models/agentkit/flow_dispatches.rb", "symbol": "Agentkit::FlowDispatches#deliver", "why": "Claims, publishes, backs off failed publication and acknowledges only the current claim.", "sha256": "45fe646a71cead9afbda308894184e630187f17d222f5025940712ed80a3c226" },
+        { "id": "due", "path": "app/models/agentkit/flow_dispatches.rb", "symbol": "Agentkit::FlowDispatches#deliver_due!", "why": "Finds eligible intents for the periodic recovery job.", "sha256": "bd7c19d40aec884620588a37ac3249d0ab2d7a4748a260c772beab43a75ecc66" },
+        { "id": "routine_lock", "path": "app/models/agentkit/routines.rb", "symbol": "Agentkit::Routines#dispatch!", "why": "Serializes durable claims on each pending routine occurrence.", "sha256": "00485f54df373739f53cd81726180f4a0f6901e72aa6cfa62bc2ef70e1819c74" },
+        { "id": "routine_receipt", "path": "app/models/agentkit/routines.rb", "symbol": "Agentkit::Routines#dispatch_occurrence", "why": "Submits the Flow and stores its ID on the occurrence.", "sha256": "3f453de6401ce8d46e5b93a4a1b37301c3b28273996e0c8fe843729afd53411b" },
+        { "id": "recovery_job", "path": "app/jobs/agentkit/flow_dispatch_job.rb", "symbol": "Agentkit::FlowDispatchJob#perform", "why": "Runs the opted-in initial dispatch recovery worker.", "sha256": "7bd4f8975f284479ccb863ec8cff220f9ce40c5f824bd905dd5f188613564098" },
+        { "id": "advance", "path": "lib/agentkit/flow/worker.rb", "symbol": "Agentkit::Flow::Worker#advance", "why": "Reopens the scoped run and advances it from persisted checkpoints.", "sha256": "604bbfaf7a62b166ef32fbbe26847d0ffa3c35c846dc5a532ffb042a8be5000f" },
+        { "id": "intent_schema", "path": "db/migrate/034_create_agentkit_flow_dispatches.rb", "symbol": "CreateAgentkitFlowDispatches#change", "why": "Defines a unique intent per run and the columns that govern claim recovery.", "sha256": "0a12e60b07dc64a3856c6858b3b1207ef37b996b40496e72b57bd4d2d19fa06c" },
+        { "id": "recovery_example", "path": "spec/integration/flow_recovery_spec.rb", "example": "recovers lost publication and tolerates duplicate job delivery", "why": "Exercises recovery after queue loss and duplicate publication.", "sha256": "49310ccf8aaf082c0d9af348b77bdf4a08cc6fef7fd86d4f338865e65b42f891" },
+        { "id": "rollback_example", "path": "spec/integration/flow_recovery_spec.rb", "example": "does not publish before commit and rolls the intent back with its run", "why": "Proves rollback and publication ordering.", "sha256": "49310ccf8aaf082c0d9af348b77bdf4a08cc6fef7fd86d4f338865e65b42f891" },
+        { "id": "routine_example", "path": "spec/integration/flow_recovery_spec.rb", "example": "links a routine occurrence to its recorded run before delivery", "why": "Checks the durable routine receipt before queue delivery.", "sha256": "49310ccf8aaf082c0d9af348b77bdf4a08cc6fef7fd86d4f338865e65b42f891" }
+      ]
+    },
+    {
+      "id": "branch_retry",
+      "title": "Reassign an authorized stale parallel branch",
+      "summary": "A read-only branch with explicit opt-in can be reassigned once. The current attempt identity controls whether a result can be persisted and decrement the join barrier.",
+      "terms": ["branch", "retry", "stale", "attempt", "join", "barrier", "parallel", "rama", "reintento", "reasignación", "vencido", "intento", "barrera"],
+      "failure_paths": ["Premature or duplicate deliveries cannot claim another attempt.", "A replaced attempt cannot store a result or decrement the join.", "Missing opt-in, a changed Flow version or a denied policy prevents authorized reassignment."],
+      "state": [
+        { "name": "Recorded retry age and Flow version", "reads": ["run_job"], "writes": ["branch_setup"] },
+        { "name": "Branch status, attempt count and start time", "reads": ["claim", "finish", "run_job"], "writes": ["claim", "finish", "cancel"] },
+        { "name": "Join pending count", "reads": ["finish", "run_job", "timeout"], "writes": ["finish", "timeout"] }
+      ],
+      "anchors": [
+        { "id": "retry", "path": "lib/agentkit/flow/worker.rb", "symbol": "Agentkit::Flow::Worker#retry_stale_branch!", "why": "Requires an authenticated principal, an authorization callback and the ActiveRecord store.", "sha256": "c43d18a5fdd3186d8fafa4d8c8c228cf1d46e2266892fd31baa03df210c4e6d7" },
+        { "id": "run_job", "path": "lib/agentkit/flow/worker.rb", "symbol": "Agentkit::Flow::Worker#execute_branch_job", "why": "Verifies retry eligibility and passes the attempt identity into result handling.", "sha256": "7bb7f504980860e90535afe78d0d7e3b010ceda12e9199bba41520d48020432a" },
+        { "id": "claim", "path": "lib/agentkit/flow/run.rb", "symbol": "Agentkit::Flow::Store::ActiveRecordStore#claim_branch_attempt", "why": "Claims a pending branch or replaces an aged first attempt under a database lock.", "sha256": "c6d9ee4990d337f98fd1dae9ae0c4bd31138f5dd60db7c67ef7e64c919610095" },
+        { "id": "finish", "path": "lib/agentkit/flow/run.rb", "symbol": "Agentkit::Flow::Store::ActiveRecordStore#close_and_decrement", "why": "Accepts only the current attempt before writing output or decrementing the barrier.", "sha256": "dc37eeb82d9aca0ff2a286fa4efa078dffc89a0f9fe8aad665e72d10862f664b" },
+        { "id": "branch_setup", "path": "lib/agentkit/flow/executor.rb", "symbol": "Agentkit::Flow::Executor#create_branch_step", "why": "Records retry opt-in on the branch at creation time.", "sha256": "b637167e093a827403e9892e2ce78a862c339b3e95655e4e6161e49800df46ad" },
+        { "id": "retry_policy", "path": "lib/agentkit/flow/definition.rb", "symbol": "Agentkit::Flow::Nodes::ParallelNode#stale_retry_enabled?", "why": "Requires an explicit read-only effect and a positive retry age.", "sha256": "e1747d14193dde43e7f9eb577b2a66bd7438111e478d6082d0a6d41ad7ebb386" },
+        { "id": "timeout", "path": "lib/agentkit/flow/worker.rb", "symbol": "Agentkit::Flow::Worker#join_timeout", "why": "Resolves the join when its timeout policy fires before the remaining branches finish.", "sha256": "1f5192c7151c6a101e8316ba7e5508c283c73ba9c5f7ee786324881d600ebf28" },
+        { "id": "cancel", "path": "lib/agentkit/flow/worker.rb", "symbol": "Agentkit::Flow::Worker#cancel_stragglers", "why": "Closes racing branches before applying join timeout policy.", "sha256": "a1890b5ade9c11e7d9a56c5f69db0a717b491691e8730b94cca5509bf7c8bf89" },
+        { "id": "fencing_example", "path": "spec/integration/async_flow_spec.rb", "example": "accepts only the current attempt after an authorized retry of a stale read-only branch", "why": "Proves that a replaced attempt cannot write even while the replacement is still running.", "sha256": "039afe41e32b7913cd6bac1f478f2d53ad883237b949226b6ae170ddbfe7216b" },
+        { "id": "timeout_example", "path": "spec/integration/async_flow_spec.rb", "example": "cancels stragglers and continues when the join times out", "why": "Exercises cancellation and the continuation with partial results.", "sha256": "039afe41e32b7913cd6bac1f478f2d53ad883237b949226b6ae170ddbfe7216b" }
+      ]
+    },
+    {
+      "id": "human_review",
+      "title": "Review a versioned human suggestion in Attention",
+      "summary": "The guarded Rails console submits the reviewed version, records the decision with the suggestion transition, and resumes work waiting on the human gate when applicable.",
+      "terms": ["approve", "approval", "reject", "review", "suggestion", "attention", "lock_version", "decision", "aprobación", "rechazo", "sugerencia", "atención", "revisión", "versión"],
+      "failure_paths": ["The console rejects requests that fail host access checks.", "A stale reviewed version leaves the suggestion pending and records no decision.", "A rejection code outside the configured taxonomy prevents rejection."],
+      "state": [
+        { "name": "Reviewed suggestion version", "reads": ["review_form", "review_version", "version_guard"], "writes": ["transition"] },
+        { "name": "Suggestion status, decision and audit metadata", "reads": ["transition", "metrics"], "writes": ["approve", "reject", "transition", "record_decision"] },
+        { "name": "Flow gate and continuation", "reads": ["resume"], "writes": ["approve", "reject", "resume"] }
+      ],
+      "anchors": [
+        { "id": "review_form", "path": "app/views/agentkit/_attention_review.html.erb", "why": "Carries the reviewed lock version and surface from the shared Attention form.", "sha256": "65712b2bbb6c3ba2113f2b704a074b6f1c9dc23edfd84a105873aa4b9d1d996c" },
+        { "id": "access", "path": "app/controllers/agentkit/application_controller.rb", "symbol": "Agentkit::ApplicationController#require_agentkit_access!", "why": "Enforces console access, the host guard and the account boundary.", "sha256": "2beeabd9577912716543e4d53c6ceeabd61b493bc8e2af6b11e7dda44c5f7c43" },
+        { "id": "approve_request", "path": "app/controllers/agentkit/suggestions_controller.rb", "symbol": "Agentkit::SuggestionsController#approve", "why": "Forwards scope and reviewed version to HITL and handles conflicts.", "sha256": "a57454d60f561dccdfc1cd9e3705333fc95ddda7430b418a96c1745cd37fa833" },
+        { "id": "reject_request", "path": "app/controllers/agentkit/suggestions_controller.rb", "symbol": "Agentkit::SuggestionsController#reject", "why": "Forwards the rejection taxonomy code, reviewed version and surface.", "sha256": "94f428411ec6789abf3f5afc2613f008b8959612e9a8bf511b8a30d69cd32cd8" },
+        { "id": "review_version", "path": "app/controllers/agentkit/suggestions_controller.rb", "symbol": "Agentkit::SuggestionsController#review_version", "why": "Requires the version parameter for Attention forms.", "sha256": "af5673c67ad92426718c5a1a7316a48d11220cbf6dd7a6e65a4830f96f42c39c" },
+        { "id": "approve", "path": "lib/agentkit/hitl.rb", "symbol": "Agentkit::HITL.approve", "why": "Checks the reviewed version and records the accepted suggestion within the transition.", "sha256": "c06f0cb56ce5d6899e2bb098a7b9f801ad0d48eb8548bfe25d163832bb0c253d" },
+        { "id": "reject", "path": "lib/agentkit/hitl.rb", "symbol": "Agentkit::HITL.reject", "why": "Checks the code and version and records a rejection before notifying a waiting gate.", "sha256": "7a07a000f3239021912e69e85aac7ec6daf86cec8175b87700163373166bc39a" },
+        { "id": "version_guard", "path": "lib/agentkit/hitl.rb", "symbol": "Agentkit::HITL.check_review_version!", "why": "Compares the submitted version with the current locked suggestion.", "sha256": "df16ee668786107b85ef8a6e6f2d6dae508c509aecba0fe3fbdf118d75f43d4e" },
+        { "id": "transition", "path": "lib/agentkit/hitl/stores.rb", "symbol": "Agentkit::HITL::Stores::ActiveRecordStore#transition", "why": "Locks the scoped record before the ledger write and status update.", "sha256": "ef548cff202fad225be6f748894e1543c4a0e55bf9668fa370e3bf711b42f2bb" },
+        { "id": "record_decision", "path": "lib/agentkit/hitl/stores.rb", "symbol": "Agentkit::HITL::Stores::ActiveRecordLedger#record", "why": "Persists the durable review record within the transition.", "sha256": "27d943f1016d7173cfb98cb07677e5b5b50b45e405ccf3082a35ce58ed207d10" },
+        { "id": "resume", "path": "app/jobs/agentkit/flow_resume_job.rb", "symbol": "Agentkit::FlowResumeJob#perform", "why": "Finds the scoped waiting run and invokes the Flow worker.", "sha256": "6d04e1556955c5b4513c1e5f1c5d65428fa5fc688277591a0c3cf433432121f6" },
+        { "id": "metrics", "path": "app/controllers/agentkit/attention_controller.rb", "symbol": "Agentkit::AttentionController#metrics", "why": "Reads recorded decisions and review surface for the current account.", "sha256": "2f1056b4132995a4af34763ee9b7be538b6febdc417d2597f17e4ed1adea7cb5" },
+        { "id": "stale_review_example", "path": "spec/integration/operator_workflows_spec.rb", "example": "shows versioned decisions and active work for the console account", "why": "Proves that a stale review does not approve the modified suggestion.", "sha256": "79c4acff68a2bb13a6eba0922f8c9487ad201c91c78719b66d016a8342f6d025" },
+        { "id": "metrics_example", "path": "spec/integration/operator_workflows_spec.rb", "example": "measures durable human decisions by review surface within the current account", "why": "Checks the three human review paths and account-scoped aggregation.", "sha256": "79c4acff68a2bb13a6eba0922f8c9487ad201c91c78719b66d016a8342f6d025" }
+      ]
+    }
+  ]
+}

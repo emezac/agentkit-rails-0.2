@@ -1,0 +1,42 @@
+{
+  "revision": "d6fe3c14f2be44cf3d52a20b11ac2c79f82307eb",
+  "path_budget": 5,
+  "cases": [
+    {
+      "id": "publish_after_queue_loss",
+      "request": "Where would you change initial Flow dispatch so a recoverable publication failure is retried by the scheduled job after enqueue returns false?",
+      "historical_change": "d6fe3c14f2be44cf3d52a20b11ac2c79f82307eb",
+      "required_paths": ["lib/agentkit/flow.rb", "app/models/agentkit/flow_dispatches.rb", "app/jobs/agentkit/flow_dispatch_job.rb"]
+    },
+    {
+      "id": "routine_link_before_enqueue",
+      "request": "Locate the code that must be reviewed to guarantee that a routine occurrence has a durable receipt before publication of its Flow to the queue.",
+      "historical_change": "d6fe3c14f2be44cf3d52a20b11ac2c79f82307eb",
+      "required_paths": ["app/models/agentkit/routines.rb", "lib/agentkit/flow.rb", "app/models/agentkit/flow_dispatches.rb"]
+    },
+    {
+      "id": "late_attempt_result",
+      "request": "Where would you alter behavior when a stale branch finishes after a retry while the replacement attempt remains active? Account for output persistence and join barrier state.",
+      "historical_change": "d6fe3c14f2be44cf3d52a20b11ac2c79f82307eb",
+      "required_paths": ["lib/agentkit/flow/worker.rb", "lib/agentkit/flow/run.rb"]
+    },
+    {
+      "id": "retry_branch_age",
+      "request": "Find the relevant paths to change how a read-only parallel branch opts into retry after a configured age and how the age is enforced after a Flow version change.",
+      "historical_change": "d6fe3c14f2be44cf3d52a20b11ac2c79f82307eb",
+      "required_paths": ["lib/agentkit/flow/definition.rb", "lib/agentkit/flow/executor.rb", "lib/agentkit/flow/worker.rb", "lib/agentkit/flow/run.rb"]
+    },
+    {
+      "id": "review_changed_proposal",
+      "request": "Locate the form, request handling and persistence needed to keep a stale human approval from consuming a suggestion changed since the operator opened it in Attention.",
+      "historical_change": "7e10aee287cdbb5ae8b55c598ac391275fa6b668",
+      "required_paths": ["app/views/agentkit/_attention_review.html.erb", "app/controllers/agentkit/suggestions_controller.rb", "lib/agentkit/hitl.rb", "lib/agentkit/hitl/stores.rb"]
+    },
+    {
+      "id": "review_surface_metrics",
+      "request": "Where would you review how a human decision records its origin from Attention or the detail page and how that attribution reaches account-scoped review metrics?",
+      "historical_change": "990401e7a60957c7f33bd5dcbdb39fa0d06442aa",
+      "required_paths": ["app/controllers/agentkit/suggestions_controller.rb", "lib/agentkit/hitl.rb", "lib/agentkit/hitl/stores.rb", "app/controllers/agentkit/attention_controller.rb"]
+    }
+  ]
+}

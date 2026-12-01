@@ -19,13 +19,52 @@ end
 load File.expand_path("lib/agentkit/tasks/agentkit.rake", __dir__)
 
 desc "Run the reproducible AgentKit verification suite"
-task verify: ["quality:incidents", :spec] do
-  ruby_files = Dir["{app,lib,spec,db}/**/*.rb"]
+task verify: ["quality:verify_behavior_map", "quality:incidents", :spec] do
+  ruby_files = Dir["{app,lib,spec,db,tools}/**/*.rb"]
   failures = ruby_files.reject { |file| system(RbConfig.ruby, "-c", file, out: File::NULL) }
   abort "Syntax failures: #{failures.join(', ')}" if failures.any?
 end
 
 namespace :quality do
+  desc "List mapped repository behaviors, optionally searching by term"
+  task :behaviors, [:query] do |_task, args|
+    require_relative "tools/behavior_map"
+    map = BehaviorMap.new(root: __dir__)
+    rows = args[:query] ? map.find(args[:query]).map { |row| row.slice("id", "title", "summary") } : map.overview
+    puts JSON.pretty_generate(rows)
+  end
+
+  desc "Show verified code anchors, shared state and regression specs for a behavior ID"
+  task :behavior, [:id] do |_task, args|
+    require_relative "tools/behavior_map"
+    puts JSON.pretty_generate(BehaviorMap.new(root: __dir__).describe(args[:id]))
+  end
+
+  desc "Check that every behavior-map anchor still resolves to the reviewed source"
+  task :verify_behavior_map do
+    require_relative "tools/behavior_map"
+    issues = BehaviorMap.new(root: __dir__).verify
+    if issues.empty?
+      puts "Behavior map verified."
+    else
+      warn JSON.pretty_generate(issues)
+      abort "Review unavailable behavior-map anchors."
+    end
+  end
+
+  desc "Export paired behavior-localization requests without the reference answers"
+  task :behavior_cases, [:arm] do |_task, args|
+    require_relative "tools/behavior_pilot"
+    puts JSON.pretty_generate(BehaviorPilot.new(root: __dir__).inputs(arm: args[:arm] || "baseline"))
+  end
+
+  desc "Score offline behavior retrieval or paired planner results (PREDICTIONS=path.json)"
+  task :behavior_eval do
+    require_relative "tools/behavior_pilot"
+    predictions = JSON.parse(File.read(ENV.fetch("PREDICTIONS"))) if ENV["PREDICTIONS"]
+    puts JSON.pretty_generate(BehaviorPilot.new(root: __dir__).run(predictions: predictions))
+  end
+
   desc "Run critical incident regressions three times and report outcomes, latency and provider cost"
   task :incidents do
     require_relative "spec/support/incident_regressions"
