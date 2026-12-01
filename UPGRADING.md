@@ -1,3 +1,10 @@
+# Unreleased — durable Flow dispatch
+
+Install engine migration 034 before setting `config.flow.durable_dispatch = true`.
+Enable the periodic dispatch job or task to recover interrupted publication.
+Enable `retry_stale_after` for individual read-only parallel branches only
+after deploying the new worker code. See [operator workflows](docs/OPERATOR_WORKFLOWS.md#durable-initial-dispatch).
+
 # Unreleased — deterministic research evidence
 
 `Harness::ResearchEvidence` is opt-in and requires no migration or model call.

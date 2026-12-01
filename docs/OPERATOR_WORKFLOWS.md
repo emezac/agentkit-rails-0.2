@@ -33,7 +33,8 @@ run ID, it remains `dispatching` and appears in `/agentkit/attention` after
 five minutes. Do **not** blindly retry it: a Flow might already have been
 enqueued. Reconcile the run first. Failed dispatches also appear in the
 attention inbox. This favors no duplicate side effects over automatic retry
-of an ambiguous dispatch.
+of an ambiguous dispatch in the legacy path. Durable initial dispatch below
+keeps new routine claims and their Flow receipts in the same transaction.
 
 ## Attention inbox
 
@@ -92,6 +93,44 @@ be a registered Flow. For a coordinator that must resume automatically after
 multiple delegates, use Flow's existing `parallel` and `join` nodes; this
 receipt API is for out-of-band hand-offs and does not invent a second agent
 execution or approval path.
+
+### Durable initial dispatch
+
+Install engine migration `034_create_agentkit_flow_dispatches` and enable
+`config.flow.durable_dispatch = true` for Rails with the ActiveRecord Flow
+store and an asynchronous dispatcher. `perform_later` writes the run and its
+dispatch intent in one transaction. It attempts publication immediately when
+the caller is outside a transaction. Runs submitted inside another transaction,
+including routine occurrences, become eligible after the transaction commits.
+
+Sidekiq Cron schedules `Agentkit::FlowDispatchJob` every minute when available.
+With another scheduler, run that job periodically or schedule
+`bin/rails agentkit:dispatch_flows`. The task prints the number of intents
+processed. Pending intents keep the attempt count, next delivery time and last
+error class. Failed publication backs off. Expired claims become eligible again
+and successful publication removes the intent. Queue delivery can repeat if a
+publisher crash precedes acknowledgement. Existing Flow checkpoints deduplicate
+advance jobs. This covers the initial advance and leaves subsequent Flow
+transitions on their existing dispatch paths.
+
+### Authorized retry of a stale branch
+
+In a `parallel` declaration, opt in with `branch_effect: :read_only` and
+`retry_stale_after: 30` (seconds). Declare read-only only for branches whose
+execution is safe to repeat. Deploy the new code to every worker before
+enabling retry in a flow definition. A branch claimed by an older worker has
+no attempt identity and is ineligible for reassignment.
+
+```ruby
+Agentkit::Flow::Worker.retry_stale_branch!(run_id, step_id, context: operator_context,
+  authorize: ->(run_id, step_id, ctx) { FlowPolicy.retry_branch?(run_id, step_id, ctx) })
+```
+
+Call this from a trusted worker outside a caller transaction. It runs the
+replacement in that worker only when the original attempt is still running
+past the configured age. At most one replacement can take over. The current
+attempt alone can publish a result or release the join. The original process
+may still be executing, so budget for overlapping work when choosing an age.
 
 ## Reviewable memory
 

@@ -18,6 +18,11 @@ namespace :agentkit do
     Agentkit::Actions.dispatch_pending!(limit: ENV.fetch("LIMIT", 100).to_i)
   end
 
+  desc "Publish pending initial Flow jobs (LIMIT=100)"
+  task dispatch_flows: :environment do
+    puts Agentkit::FlowDispatches.deliver_due!(limit: Integer(ENV.fetch("LIMIT", 100)))
+  end
+
   desc "Conformance check (set TENANT and optional ACCOUNT_ID in multi-tenant hosts)"
   task doctor: :environment do
     ok    = ->(msg) { puts "\e[32m✓\e[0m #{msg}" }

@@ -239,6 +239,45 @@ RSpec.describe "Operator workflows", :integration do
       .to raise_error(ActiveRecord::RecordNotFound)
   end
 
+  it "exchanges a question and reply between authorized runs with durable inboxes" do
+    Agentkit::TaskMandate.authorizer = ->(*) { true }
+    reviewer = Agentkit::Context.new(account: account, principal: "reviewer:1")
+    runs = [context, reviewer].map do |owner|
+      mandate = Agentkit::TaskMandate.issue(flow: "OperatorWorkflowFlow", source: "agentkit_peer",
+        resource: "contract-review:42", thread: owner.principal, policy_version: "v1", context: owner)
+      receipt = Agentkit::Delegations.dispatch!(flow: OperatorWorkflowFlow, input: { message: "review" },
+        context: owner, mandate: mandate)
+      Agentkit::TaskEvents.subscribe!(run_id: receipt.run_id, context: owner)
+      receipt.run_id
+    end
+    allowed = ->(from, to, _) { [from, to].sort == runs.sort }
+    question = { "request_id" => "field:1", "question" => "Which identifier belongs in the contract?" }
+    send_question = lambda do |actor, payload = question|
+      Agentkit::TaskEvents.send_peer!(from_run_id: runs.first, to_run_id: runs.last,
+        message_id: "ask:1", payload: payload, context: actor, authorize: allowed)
+    end
+    expect { send_question.call(reviewer) }.to raise_error(Agentkit::PolicyDenied)
+    expect { send_question.call(Agentkit::Context.new(account: account!(name: "Other"), principal: context.principal)) }
+      .to raise_error(ActiveRecord::RecordNotFound)
+    receipt = send_question.call(context)
+    expect(send_question.call(context)).to eq(receipt)
+    expect { send_question.call(context, question.merge("question" => "Different question")) }
+      .to raise_error(Agentkit::IdempotencyConflict)
+    expect { Agentkit::TaskEvents.pending(run_id: runs.last, context: context) }.to raise_error(Agentkit::PolicyDenied)
+    inbox = Agentkit::TaskEvents.pending(run_id: runs.last, context: reviewer)
+    expect(inbox.one?).to be(true)
+    expect(inbox.first[:payload]).to eq("from_run_id" => runs.first, "body" => question)
+
+    Agentkit::TaskEvents.send_peer!(from_run_id: runs.last, to_run_id: runs.first,
+      message_id: "reply:1", payload: { "request_id" => "field:1", "answer" => "account_id" },
+      context: reviewer, authorize: allowed)
+    Agentkit::TaskEvents.mark_consumed!(run_id: runs.last, event_key: receipt.fetch(:event_key), context: reviewer)
+    expect(Agentkit::TaskEvents.pending(run_id: runs.last, context: reviewer)).to be_empty
+    reply = Agentkit::TaskEvents.pending(run_id: runs.first, context: context).sole
+    expect(reply[:payload]).to eq("from_run_id" => runs.last, "body" => { "request_id" => "field:1", "answer" => "account_id" })
+    expect(Agentkit::RunRecord.where(run_id: runs).count).to eq(2)
+  end
+
   it "keeps the attention inbox behind the existing console guard" do
     status, = Rails.application.call(Rack::MockRequest.env_for("/agentkit/attention"))
     expect(status).to eq(404)

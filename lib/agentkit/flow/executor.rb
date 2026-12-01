@@ -272,12 +272,14 @@ module Agentkit
 
       def create_branch_step(node, barrier, key:, target:, payload:, index:)
         child_key = "#{barrier.step_key}:#{key}:#{index}"
+        input = { "key" => key.to_s, "index" => index, "target" => target.is_a?(Class) ? target.name : nil,
+                  "payload" => Coder.dump(payload, store: store) }
+        if async? && node.is_a?(Nodes::ParallelNode) && node.stale_retry_enabled?
+          input["retry_stale_after"] = node.retry_stale_after
+        end
         step, _fresh = store.find_or_create_step(
           run, step_key: child_key, step_name: node.name.to_s, kind: "branch",
-          parent_step_id: barrier.id, position: next_position,
-          input: { "key" => key.to_s, "index" => index,
-                   "target" => target.is_a?(Class) ? target.name : nil,
-                   "payload" => Coder.dump(payload, store: store) }
+          parent_step_id: barrier.id, position: next_position, input: input
         )
         step
       end

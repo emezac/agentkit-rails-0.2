@@ -6,13 +6,14 @@ module Agentkit
   # when to feed pending data to its worker; event payloads grant no authority.
   module TaskEvents
     MAX_PAYLOAD_BYTES = 4_096
+    PEER_SOURCE = "agentkit_peer"
     module_function
 
     def subscribe!(run_id:, context:)
       run = scoped_run!(run_id, context)
       raise FlowError, "finished task cannot subscribe" if %w[completed failed compensated cancelled timed_out].include?(run.status)
       mandate = TaskMandate.mandate_data(run) || raise(PolicyDenied, "run has no mandate")
-      TaskMandate.guard_run!(run, phase: "subscribe")
+      guard_access!(run, context, "subscribe")
       identity = { tenant_key: run.tenant_key, account_key: account_key(run.account_id), account_id: run.account_id,
                    source: mandate.fetch("source"), resource: mandate.fetch("resource"),
                    thread: mandate.fetch("thread") }
@@ -22,6 +23,7 @@ module Agentkit
     end
 
     def ingest!(source:, resource:, thread:, event_id:, payload:, context:, authorize:)
+      raise PolicyDenied, "peer events require a task sender" if source.to_s == PEER_SOURCE
       raise ConfigurationError, "source authorization callback required" unless authorize.respond_to?(:call)
       raise PolicyDenied, "source event denied" unless authorize.call(source, resource, thread, event_id, context) == true
       [source, resource, thread, event_id].each { |field| identifier!(field) }
@@ -32,23 +34,43 @@ module Agentkit
       run = RunRecord.find_by(run_id: subscription.run_id, tenant_key: scope.fetch(:tenant_key), account_id: scope[:account_id])
       return nil unless run && !%w[completed failed compensated cancelled timed_out].include?(run.status)
 
-      bounded = Harness::DeclarativeData.normalize(payload, label: "task event")
-      raise ArgumentError, "task event must be a bounded object" unless bounded.is_a?(Hash) &&
-        JSON.generate(bounded).bytesize.between?(1, MAX_PAYLOAD_BYTES)
-      key = Digest::SHA256.hexdigest(event_id.to_s)
-      digest = Harness.digest(bounded)
-      row = subscription.events.create_or_find_by!(event_key: key) do |record|
-        record.payload_digest = digest
-        record.payload = bounded
+      persist_event!(subscription, event_id.to_s, payload)
+    end
+
+    def send_peer!(from_run_id:, to_run_id:, message_id:, payload:, context:, authorize:)
+      raise ConfigurationError, "peer authorization callback required" unless authorize.respond_to?(:call)
+      raise ArgumentError, "peer message needs an object payload" unless payload.is_a?(Hash)
+      [from_run_id, to_run_id, message_id].each { |field| identifier!(field) }
+      raise ArgumentError, "peer tasks must be distinct" if from_run_id.to_s == to_run_id.to_s
+
+      sender = scoped_run!(from_run_id, context)
+      recipient = scoped_run!(to_run_id, context)
+      sender_mandate = TaskMandate.mandate_data(sender)
+      recipient_mandate = TaskMandate.mandate_data(recipient)
+      unless sender_mandate&.fetch("source", nil) == PEER_SOURCE && recipient_mandate&.fetch("source", nil) == PEER_SOURCE &&
+             sender_mandate["resource"] == recipient_mandate["resource"] &&
+             sender_mandate["requester"] == context.principal.to_s &&
+             authorize.call(sender.run_id, recipient.run_id, context) == true
+        raise PolicyDenied, "peer message denied"
       end
-      raise IdempotencyConflict, "event identity reused with different payload" unless row.payload_digest == digest
-      { run_id: subscription.run_id, event_key: key }
+
+      TaskMandate.guard_run!(sender, phase: "send_peer")
+      TaskMandate.guard_run!(recipient, phase: "receive_peer")
+      recipient.with_lock do
+        next nil if Flow::Run::FINISHED_STATUSES.include?(sender.reload.status) ||
+                    Flow::Run::FINISHED_STATUSES.include?(recipient.status)
+
+        subscription = TaskThreadRecord.find_by!(run_id: recipient.run_id, source: PEER_SOURCE,
+          tenant_key: recipient.tenant_key, account_key: account_key(recipient.account_id))
+        persist_event!(subscription, JSON.generate([sender.run_id, message_id.to_s]),
+                       { "from_run_id" => sender.run_id, "body" => payload })
+      end
     end
 
     def pending(run_id:, context:, limit: 50)
       raise ArgumentError, "limit must be 1..100" unless limit.is_a?(Integer) && limit.between?(1, 100)
       run = scoped_run!(run_id, context)
-      TaskMandate.guard_run!(run, phase: "read_events")
+      guard_access!(run, context, "read_events")
       thread = TaskThreadRecord.find_by(tenant_key: run.tenant_key, account_key: account_key(run.account_id), run_id: run.run_id)
       return [] unless thread
       thread.events.where(consumed_at: nil).order(:id).limit(limit).map do |row|
@@ -58,7 +80,7 @@ module Agentkit
 
     def mark_consumed!(run_id:, event_key:, context:)
       run = scoped_run!(run_id, context)
-      TaskMandate.guard_run!(run, phase: "consume_event")
+      guard_access!(run, context, "consume_event")
       thread = TaskThreadRecord.find_by!(tenant_key: run.tenant_key, account_key: account_key(run.account_id), run_id: run.run_id)
       row = thread.events.find_by!(event_key: event_key)
       row.update!(consumed_at: Time.now.utc) unless row.consumed_at
@@ -67,7 +89,7 @@ module Agentkit
 
     def metrics(run_id:, context:)
       run = scoped_run!(run_id, context)
-      TaskMandate.guard_run!(run, phase: "read_metrics")
+      guard_access!(run, context, "read_metrics")
       thread = TaskThreadRecord.find_by(tenant_key: run.tenant_key, account_key: account_key(run.account_id), run_id: run.run_id)
       { status: run.status, cost_usd: run.cost_usd.to_s,
         elapsed_seconds: run.started_at && run.finished_at ? (run.finished_at - run.started_at).round(3) : nil,
@@ -95,6 +117,31 @@ module Agentkit
       scope = scope_for(context)
       RunRecord.find_by!(run_id: run_id, tenant_key: scope.fetch(:tenant_key), account_id: scope[:account_id])
     end
+
+    def guard_access!(run, context, phase)
+      mandate = TaskMandate.mandate_data(run)
+      if mandate&.fetch("source", nil) == PEER_SOURCE && mandate["requester"] != context.principal.to_s
+        raise PolicyDenied, "peer inbox belongs to a different principal"
+      end
+
+      TaskMandate.guard_run!(run, phase: phase)
+    end
+    private_class_method :guard_access!
+
+    def persist_event!(subscription, event_id, payload)
+      bounded = Harness::DeclarativeData.normalize(payload, label: "task event")
+      raise ArgumentError, "task event must be a bounded object" unless bounded.is_a?(Hash) &&
+        JSON.generate(bounded).bytesize.between?(1, MAX_PAYLOAD_BYTES)
+      key = Digest::SHA256.hexdigest(event_id)
+      digest = Harness.digest(bounded)
+      row = subscription.events.create_or_find_by!(event_key: key) do |record|
+        record.payload_digest = digest
+        record.payload = bounded
+      end
+      raise IdempotencyConflict, "event identity reused with different payload" unless row.payload_digest == digest
+      { run_id: subscription.run_id, event_key: key }
+    end
+    private_class_method :persist_event!
 
     def scope_for(context)
       scope = Scope.resolve(context: context)

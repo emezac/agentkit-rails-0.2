@@ -201,6 +201,11 @@ module Agentkit
       entries["agentkit_routine_tick"] = {
         "cron" => "* * * * *", "class" => "Agentkit::RoutineTickJob"
       }
+      if Agentkit.config.flow.durable_dispatch
+        entries["agentkit_flow_dispatch"] = {
+          "cron" => "* * * * *", "class" => "Agentkit::FlowDispatchJob"
+        }
+      end
       ::Sidekiq::Cron::Job.load_from_hash(entries) if entries.any?
     rescue StandardError => e
       Rails.logger.warn("[AgentKit] cron registration skipped: #{e.message}")

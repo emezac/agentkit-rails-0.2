@@ -275,7 +275,7 @@ module Agentkit
           return nil if id.nil?
           return nil unless Scope.resolve(scope).match?(run)
 
-          row = Agentkit::RunStepRecord.where(tenant_key: run.tenant_key).find_by(id: id)
+          row = Agentkit::RunStepRecord.where(run_id: run.id, tenant_key: run.tenant_key).find_by(id: id)
           run.steps.find { |s| s.id == id } || register(run, wrap_step(row))
         end
 
@@ -356,12 +356,40 @@ module Agentkit
           false
         end
 
-        def close_and_decrement(step, join_step, status:, output: nil)
+        def claim_branch_attempt(step, stale_before: nil)
           now = Time.now
+          candidates = Agentkit::RunStepRecord.where(id: step.id, run_id: step.run_id, kind: "branch")
+          if stale_before
+            candidates = candidates.where(status: "running", attempt_count: 1, started_at: ..stale_before)
+          else
+            candidates = candidates.where(status: "pending")
+          end
           Agentkit::RunStepRecord.transaction do
-            closed = Agentkit::RunStepRecord
-                     .where(id: step.id).where.not(status: RunStep::SETTLED_STATUSES)
-                     .update_all(status: status, output: output || {}, finished_at: now)
+            row = candidates.lock.first
+            next unless row
+
+            attempt = row.attempt_count + 1
+            row.update!(status: "running", attempt_count: attempt, started_at: now)
+            step.status, step.started_at, step.attempt_count = "running", now, attempt
+            attempt
+          end
+        end
+
+        def close_and_decrement(step, join_step, status:, output: nil, branch_attempt: nil)
+          Agentkit::RunStepRecord.transaction do
+            candidates = Agentkit::RunStepRecord.where(id: step.id, run_id: step.run_id)
+            candidates = if branch_attempt
+                           candidates.where(status: "running", attempt_count: branch_attempt)
+                         else
+                           candidates.where.not(status: RunStep::SETTLED_STATUSES)
+                         end
+            if block_given?
+              next unless candidates.lock.first
+
+              output = yield
+            end
+            now = Time.now
+            closed = candidates.update_all(status: status, output: output || {}, finished_at: now)
             next if closed.zero? # Already closed or cancelled by a timeout.
 
             step.status, step.output, step.finished_at = status, output || {}, now

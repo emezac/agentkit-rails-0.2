@@ -51,6 +51,37 @@ This API returns the existing run ID without a routing model call. The host owns
 
 `TaskEvents.metrics(run_id:, context:)` returns recorded Flow cost, elapsed time, completed human-gate count and event counts. A completed Flow is not proof that the business outcome was verified; the host records that outcome separately. Schedule `TaskEvents.prune_consumed!(before:, context:, authorize:)` to remove consumed event bodies after the host's retention period. The event key and payload digest remain as small tombstones so an old retry cannot be accepted again. Pending events remain until explicitly handled.
 
+## Peer question and reply pilot
+
+Issue two mandates with `source: "agentkit_peer"`, the same tenant, account
+and `resource`, and distinct `thread` values. The resource identifies one
+collaboration. Subscribe each run using its own mandate requester as principal.
+The host policy approves the sender and recipient for each message.
+
+```ruby
+peer_policy = ->(sender, recipient, ctx) { PeerPolicy.may_message?(sender, recipient, ctx) }
+Agentkit::TaskEvents.send_peer!(from_run_id: worker_run, to_run_id: reviewer_run,
+  message_id: "question:42", payload: { request_id: "42", question: "Which field identifies the account?" },
+  context: worker_context, authorize: peer_policy)
+
+# The reviewer's worker pulls its inbox and records a reply.
+event = Agentkit::TaskEvents.pending(run_id: reviewer_run, context: reviewer_context).first
+if event
+  reply = Agentkit::TaskEvents.send_peer!(from_run_id: reviewer_run, to_run_id: event.fetch(:payload).fetch("from_run_id"),
+    message_id: "reply:42", payload: { request_id: "42", answer: "account_id" },
+    context: reviewer_context, authorize: peer_policy)
+  if reply
+    Agentkit::TaskEvents.mark_consumed!(run_id: reviewer_run, event_key: event.fetch(:event_key), context: reviewer_context)
+  end
+end
+```
+
+Use a stable message ID per sender and recipient. The recipient reads an envelope
+with the verified sender run ID and the supplied body. Each owner can read and
+acknowledge its own inbox. A retry with the same ID and body is deduplicated.
+The host controls polling and waking workers. In a pilot, compare coordinator
+interventions, completed requests and elapsed time against ordinary delegation.
+
 ## Slack pilot
 
 Configure one workspace and channel. Issue the existing mandate with

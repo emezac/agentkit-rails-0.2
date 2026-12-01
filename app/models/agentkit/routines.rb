@@ -60,10 +60,30 @@ module Agentkit
 
     def dispatch!(occurrence_id)
       occurrence = Agentkit::RoutineOccurrenceRecord.find(occurrence_id)
-      claimed = Agentkit::RoutineOccurrenceRecord.where(id: occurrence.id, status: "pending")
-                                                 .update_all(status: "dispatching", updated_at: Time.current)
-      return nil if claimed.zero?
+      durable = Agentkit::Flow.durable_dispatch?
+      if durable
+        return occurrence.with_lock do
+          next unless occurrence.status == "pending"
 
+          claimed = true
+          dispatch_occurrence(occurrence)
+        end
+      end
+
+      claimed = Agentkit::RoutineOccurrenceRecord.where(id: occurrence.id, status: "pending")
+                                                .update_all(status: "dispatching", updated_at: Time.current).positive?
+      dispatch_occurrence(occurrence) if claimed
+    rescue StandardError => e
+      if claimed
+        expected = durable ? "pending" : "dispatching"
+        Agentkit::RoutineOccurrenceRecord.where(id: occurrence_id, status: expected).update_all(
+          status: "failed", error: "#{e.class}: #{e.message}".truncate(1000), updated_at: Time.current
+        )
+      end
+      raise
+    end
+
+    def dispatch_occurrence(occurrence)
       routine = occurrence.routine
       flow = Agentkit::Flow::Registry.find(routine.flow_name)
       raise Agentkit::FlowError, "Flow #{routine.flow_name} is not loaded" unless flow.is_a?(Class) && Agentkit::Flow::Registry.all.include?(flow)
@@ -77,10 +97,8 @@ module Agentkit
       run = Agentkit.with_context(context) { flow.perform_later(context: context, **routine.input.symbolize_keys) }
       occurrence.update!(status: "dispatched", flow_run_id: run.run_id)
       run
-    rescue StandardError => e
-      occurrence&.update!(status: "failed", error: "#{e.class}: #{e.message}".truncate(1000)) if claimed&.positive?
-      raise
     end
+    private_class_method :dispatch_occurrence
 
     # Rails/ActiveSupport applies IANA time-zone transitions. A nonexistent
     # spring-forward wall time is skipped; a repeated fall-back time fires once.

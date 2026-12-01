@@ -92,6 +92,11 @@ module Agentkit
         def independence_key = opts[:independence_key]
         def conflict_key    = opts[:conflict_key] || independence_key
         def idempotency_key = opts[:idempotency_key]
+        def retry_stale_after = opts[:retry_stale_after]
+
+        def stale_retry_enabled?
+          opts[:branch_effect] == :read_only && retry_stale_after.is_a?(Integer) && retry_stale_after.positive?
+        end
       end
 
       # Fan-in barrier. `on:` decides when the continuation fires.
@@ -266,6 +271,9 @@ module Agentkit
             problems << "parallel `#{n.name}` needs `over:`" if n.over.nil?
             if n.branch_effect == :side_effecting && n.idempotency_key.nil?
               problems << "parallel `#{n.name}` has side-effecting branches without an idempotency key"
+            end
+            if n.opts.key?(:retry_stale_after) && !n.stale_retry_enabled?
+              problems << "parallel `#{n.name}` retry_stale_after needs positive integer seconds and branch_effect: :read_only"
             end
           when Nodes::MapNode
             problems << "map `#{n.name}` needs `over:`" if n.over.nil?

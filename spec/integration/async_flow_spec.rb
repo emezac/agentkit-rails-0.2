@@ -136,6 +136,59 @@ RSpec.describe "Async flow over ActiveRecord", :integration do
     expect(statuses).to include("cancelled")
   end
 
+  it "accepts only the current attempt after an authorized retry of a stale read-only branch" do
+    queue = queue!
+    context = Agentkit::Context.new(account: account, principal: "operator:1")
+    invocations = 0
+    first_attempt = nil
+    stale_completion = nil
+    target = lambda do |*, **|
+      invocations += 1
+      if invocations == 1
+        first_attempt.call
+        "stale output"
+      else
+        stale_completion.call
+        "current output"
+      end
+    end
+    retryable_flow = Class.new(Agentkit::Flow) do
+      def self.name = "ARRetryableBranchFlow"
+
+      parallel :fan, over: [target], branch_effect: :read_only, retry_stale_after: 30
+      join :fan, on: :all_settled, timeout: 90
+      step(:collect) { |ctx| ctx[:fan].values }
+    end
+    run = retryable_flow.perform_later(context: context)
+    queue.drain(limit: 1)
+    branch = Agentkit::RunStepRecord.find_by!(run_id: run.id, kind: "branch")
+    first_attempt = lambda do
+      retry_branch = ->(authorize) { Agentkit::Flow::Worker.retry_stale_branch!(run.run_id, branch.id, context: context, authorize: authorize) }
+      expect(retry_branch.call(->(*) { true })).to be_nil
+      branch.update!(started_at: 31.seconds.ago)
+      expect { retry_branch.call(->(*) { false }) }.to raise_error(Agentkit::PolicyDenied)
+      store = Agentkit::Flow.shared_store
+      stale_run = store.find_run_by_uuid(run.run_id)
+      stale_step = store.find_step(stale_run, branch.id)
+      stale_barrier = store.find_step(stale_run, branch.parent_step_id)
+      stale_completion = lambda do
+        result = store.close_and_decrement(stale_step, stale_barrier, status: "completed", branch_attempt: 1) do
+          raise "a replaced attempt cannot store an artifact"
+        end
+        expect(result).to be_nil
+        expect(branch.reload.status).to eq("running")
+      end
+      retry_branch.call(->(*) { true })
+    end
+    queue.drain
+
+    expect(invocations).to eq(2)
+    expect(branch.reload.attempt_count).to eq(2)
+    expect(Agentkit::Flow::Coder.load(branch.output.fetch("result")).value).to eq("current output")
+    expect(Agentkit::RunStepRecord.find(branch.parent_step_id).pending_count).to eq(0)
+    expect(Agentkit::RunRecord.find(run.id).status).to eq("completed")
+  end
+
   it "offloads an oversized payload into agentkit_artifacts" do
     Agentkit.config.flow.max_inline_payload = 512
     big = "x" * 4_000

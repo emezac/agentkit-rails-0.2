@@ -213,6 +213,7 @@ module Agentkit
     # How async work is delivered: :active_job in production, :inline when no
     # job backend is loaded, :test for a queue a spec drains by hand.
     setting :dispatcher, default: :active_job, in: %i[active_job inline test]
+    setting :durable_dispatch, default: false
     setting :queue,   default: :agentkit_flows
     setting :max_inline_payload, default: 64 * 1024
     setting :default_step_timeout, default: 300

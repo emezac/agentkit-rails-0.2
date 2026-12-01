@@ -128,8 +128,18 @@ module Agentkit
           return existing
         end
 
-        run = build_run(ctx, input, store)
-        Flow.dispatcher.advance(run.run_id, run_scope(run))
+        if Flow.durable_dispatch?
+          intent = nil
+          run = RunRecord.transaction(requires_new: true) do
+            created = build_run(ctx, input, store)
+            intent = FlowDispatchRecord.create!(run_id: created.id, available_at: Time.current)
+            created
+          end
+          FlowDispatches.deliver(intent.id) unless FlowDispatchRecord.connection.transaction_open?
+        else
+          run = build_run(ctx, input, store)
+          Flow.dispatcher.advance(run.run_id, run_scope(run))
+        end
         run
       end
 
@@ -244,6 +254,10 @@ module Agentkit
 
       def dispatcher
         @dispatcher ||= Dispatcher.build(Agentkit.config.flow.dispatcher)
+      end
+
+      def durable_dispatch?
+        Agentkit.config.flow.durable_dispatch && shared_store.is_a?(Store::ActiveRecordStore) && dispatcher.async?
       end
 
       attr_writer :shared_store, :dispatcher

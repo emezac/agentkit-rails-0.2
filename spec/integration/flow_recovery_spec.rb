@@ -106,4 +106,64 @@ RSpec.describe "Flow checkpoint recovery over ActiveRecord", :integration do
     expect(row.finished_at).to be > row.deadline_at
     expect(final_step_flow.resume(row.run_id).error).to be_a(Agentkit::RunTimedOut)
   end
+
+  context "with durable initial dispatch" do
+    around do |example|
+      previous = Agentkit.config.flow.durable_dispatch
+      Agentkit.config.flow.durable_dispatch = true
+      example.run
+    ensure
+      Agentkit.config.flow.durable_dispatch = previous
+    end
+
+    it "recovers lost publication and tolerates duplicate job delivery", :real_concurrency do
+      queue = Agentkit::Flow.dispatcher
+      allow(queue).to receive(:advance).once.and_raise(IOError)
+      run = with_account(account) { flow.perform_later }
+      intent = Agentkit::FlowDispatchRecord.find_by!(run_id: run.id)
+      expect(intent.last_error_class).to eq("IOError")
+      expect(Agentkit::RunRecord.find(run.id).status).to eq("pending")
+
+      # Emulate a publisher crash after claiming the intent and sending the job.
+      replacement = Agentkit::Flow::Dispatcher::TestQueue.new
+      replacement.advance(run.run_id, tenant_key: run.tenant_key, account_id: run.account_id)
+      Agentkit::Flow.dispatcher = replacement
+      intent.update!(claim_token: "lost-publisher", available_at: 1.second.ago)
+      expect(Agentkit::FlowDispatches.deliver_due!).to eq(1)
+      expect(Agentkit::FlowDispatches.deliver_due!).to eq(0)
+      expect(replacement.size).to eq(2)
+      replacement.drain(duplicate: true)
+      expect(executions).to eq(%i[process record])
+      expect(Agentkit::RunRecord.find(run.id).status).to eq("completed")
+    end
+
+    it "does not publish before commit and rolls the intent back with its run", :real_concurrency do
+      run = nil
+      Agentkit::RunRecord.transaction do
+        run = with_account(account) { flow.perform_later }
+        expect(Agentkit::FlowDispatchRecord.exists?(run_id: run.id)).to be(true)
+        expect(Agentkit::Flow.dispatcher.size).to eq(0)
+        raise ActiveRecord::Rollback
+      end
+      expect(Agentkit::RunRecord.exists?(run.id)).to be(false)
+      expect(Agentkit::FlowDispatchRecord.exists?(run_id: run.id)).to be(false)
+    end
+
+    it "links a routine occurrence to its recorded run before delivery", :real_concurrency do
+      context = Agentkit::Context.new(account: account, principal: "operator:1")
+      due = 2.minutes.from_now
+      routine = Agentkit::Routines.create!(name: "Recoverable routine", flow_name: flow.name,
+        schedule_kind: "once", time_zone: "UTC", at: due, context: context)
+      Agentkit::Routines.tick!(at: due + 1.second)
+      occurrence = routine.occurrences.sole
+      run = Agentkit::RunRecord.find_by!(run_id: occurrence.flow_run_id)
+      expect(occurrence.status).to eq("dispatched")
+      expect(Agentkit::FlowDispatchRecord.exists?(run_id: run.id)).to be(true)
+      expect(Agentkit::Routines.dispatch!(occurrence.id)).to be_nil
+      expect(Agentkit::Flow.dispatcher.size).to eq(0)
+      expect(Agentkit::FlowDispatchJob.perform_now).to eq(1)
+      Agentkit::Flow.dispatcher.drain(duplicate: true)
+      expect(executions).to eq(%i[process record])
+    end
+  end
 end
