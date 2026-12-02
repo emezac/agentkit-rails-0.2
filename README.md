@@ -61,6 +61,7 @@ Ejemplos de referencia adicionales:
 * [Patrones de host y despliegue (Webhook Gate + vLLM privado + Skill bundles inmutables)](docs/HOST_DEPLOYMENT_PATTERNS.md) y [ejemplo ejecutable](examples/rails_webhook_vllm_host.rb)
 * [Guía de evals offline para un SaaS sobre `agentkit-rails`](docs/OFFLINE_SAAS_EVALS.md)
 * [Escenarios comerciales de procesamiento largo con modelos económicos](docs/LOW_COST_LONG_RUNNING_SAAS.md)
+* [Patrón Transaction Script sobre `agentkit-rails`](docs/TRANSACTION_SCRIPT_PATTERN.md)
 
 ## Goal revisions and release candidates
 
