@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "gemini_turn"
+
 module Agentkit
   module LLM
     module Adapters
@@ -80,23 +82,26 @@ module Agentkit
           end.config
           info, provider = if api_base || api_key
                              ::RubyLLM::Models.resolve(model, provider: "openai", assume_exists: true, config: cfg)
+                           elsif model.to_s.match?(/\Agemini-[a-z0-9][a-z0-9.-]*\z/)
+                             GeminiTurn.resolve(model.to_s, cfg)
                            else
                              ::RubyLLM::Models.resolve(model, config: cfg)
                            end
-          native_messages = messages.map do |message|
+          slug = provider.slug.to_s
+          native_messages = slug == "gemini" ? [] : messages.map do |message|
             attrs = message.transform_keys(&:to_sym)
             calls = Array(message["tool_calls"]).to_h do |call|
               [call.fetch("id"), ::RubyLLM::ToolCall.new(**call.transform_keys(&:to_sym))]
             end
             attrs[:tool_calls] = calls unless calls.empty?
             attrs[:thinking] = ::RubyLLM::Thinking.new(**attrs[:thinking].transform_keys(&:to_sym)) if attrs[:thinking]
-            if provider.slug.to_s == "anthropic" && message["provider_blocks"]
+            if slug == "anthropic" && message["provider_blocks"]
               attrs[:content] = ::RubyLLM::Content::Raw.new(message["provider_blocks"])
               attrs.delete(:thinking)
             end
             # Preserve signed Anthropic blocks even if the current request did
             # not explicitly enable thinking (some models emit it themselves).
-            if provider.slug.to_s == "anthropic" && message["thinking"] && !message["provider_blocks"]
+            if slug == "anthropic" && message["thinking"] && !message["provider_blocks"]
               thought = message.fetch("thinking")
               block = { type: "thinking", thinking: thought["text"].to_s, signature: thought["signature"] }.compact
               blocks = [block]
@@ -111,8 +116,16 @@ module Agentkit
             [tool.fetch("name").to_sym, NativeTool.new(name: tool.fetch("name"),
               description: tool.fetch("description"), params_schema: tool.fetch("input_schema"))]
           end
-          params = provider.slug.to_s == "anthropic" ? { max_tokens: max_tokens } : { max_completion_tokens: max_tokens }
-          reasoning = thinking && ::RubyLLM::Thinking::Config.new(**thinking.transform_keys(&:to_sym))
+          params = case slug
+                   when "gemini" then GeminiTurn.request(messages, max_tokens)
+                   when "anthropic" then { max_tokens: max_tokens }
+                   else { max_completion_tokens: max_tokens }
+                   end
+          reasoning_options = thinking&.transform_keys(&:to_sym)
+          if slug == "gemini" && reasoning_options&.fetch(:effort, nil)
+            reasoning_options[:effort] = reasoning_options.fetch(:effort).to_s.upcase
+          end
+          reasoning = reasoning_options && ::RubyLLM::Thinking::Config.new(**reasoning_options)
           response = provider.complete(native_messages, tools: native_tools,
             tool_prefs: { choice: nil, calls: :many }, temperature: temperature, model: info, params: params,
             thinking: reasoning)
@@ -120,28 +133,39 @@ module Agentkit
             raise AgentLoopProtocolError, "single-turn adapter requires text responses"
           end
           data = response.raw&.body || {}
-          reason = data["stop_reason"] || data.dig("choices", 0, "finish_reason")
-          reason = "refusal" if data.dig("choices", 0, "message", "refusal")
           calls = (response.tool_calls || {}).values.map { |call| Harness.stringify_keys(call.to_h) }
-          stop = case reason
-                 when "length", "max_tokens" then "max_tokens"
-                 when "content_filter", "refusal" then "refusal"
-                 when "tool_calls", "tool_use", "function_call" then "tool_calls"
-                 when "stop", "end_turn", "stop_sequence" then "answered"
-                 else "unsupported_stop"
-                 end
-          # A provider may return proposed tools alongside a truncated response;
-          # the loop will stop before executing any such batch.
-          stop = "max_tokens" if %w[length max_tokens].include?(reason)
           message = { "role" => "assistant", "content" => response.content.to_s, "tool_calls" => calls }
-          message["provider_blocks"] = data["content"] if provider.slug.to_s == "anthropic"
-          if response.thinking
-            message["thinking"] = { "text" => response.thinking.text, "signature" => response.thinking.signature }
+          if slug == "gemini"
+            stop = GeminiTurn.stop_reason(data, calls)
+            parts = data.dig("candidates", 0, "content", "parts")
+            if stop == "tool_calls" || (stop == "answered" && parts&.any? { |part| part.key?("thoughtSignature") })
+              message["gemini_parts"] = parts
+            end
+          else
+            stop = standard_stop_reason(data)
+            message["provider_blocks"] = data["content"] if slug == "anthropic"
+            if response.thinking
+              message["thinking"] = { "text" => response.thinking.text, "signature" => response.thinking.signature }
+            end
           end
           input = response.input_tokens
           total_input = input && input + response.cached_tokens.to_i + response.cache_creation_tokens.to_i
           RawTurn.new(message: message, model: model, input_tokens: total_input,
                       output_tokens: response.output_tokens, stop_reason: stop)
+        end
+
+        private
+
+        def standard_stop_reason(data)
+          reason = data["stop_reason"] || data.dig("choices", 0, "finish_reason")
+          reason = "refusal" if data.dig("choices", 0, "message", "refusal")
+          case reason
+          when "length", "max_tokens" then "max_tokens"
+          when "content_filter", "refusal" then "refusal"
+          when "tool_calls", "tool_use", "function_call" then "tool_calls"
+          when "stop", "end_turn", "stop_sequence" then "answered"
+          else "unsupported_stop"
+          end
         end
       end
 

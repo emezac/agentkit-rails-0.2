@@ -88,6 +88,11 @@ module Agentkit
           call.slice("id", "name", "arguments", "thought_signature")
         end
         result = { "role" => "assistant", "content" => data["content"], "tool_calls" => calls }
+        if data.key?("gemini_parts")
+          parts = data.fetch("gemini_parts")
+          Adapters::GeminiTurn.validate_parts!(parts, calls)
+          result["gemini_parts"] = parts
+        end
         if data["provider_blocks"]
           unless data["provider_blocks"].is_a?(Array) && data["provider_blocks"].all? { |block|
             block.is_a?(Hash) && %w[text tool_use thinking redacted_thinking].include?(block["type"])

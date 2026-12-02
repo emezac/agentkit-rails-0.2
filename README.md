@@ -10,6 +10,8 @@ valida citas y preguntas sin resolver, y produce una evaluación pareada
 reproducible sin llamadas a modelos.
 El [piloto opcional con OpenAI](docs/RESEARCH_LIVE_PILOT.md) muestra una
 comparación real y sus límites de interpretación.
+El [piloto con Gemini](docs/RESEARCH_LIVE_PILOT.md#gemini-comparison)
+compara Neon solo con Neon coordinando a Hydrogen bajo el mismo presupuesto.
 
 Empieza con las [rutas de adopción](docs/ADOPTION_PATHS.md): agente con
 herramientas, decisiones verificadas, aprendizaje de negocio, memoria revisada

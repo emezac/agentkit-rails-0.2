@@ -101,3 +101,30 @@ For tasks that require literal substring evidence, the optional
 [deterministic research gate](RESEARCH_EVIDENCE_GATES.md) now prepares quoted
 claims from trusted sources before model synthesis. It passes all twelve
 synthetic fixtures without a model call; inferred prose remains unverified.
+## Gemini comparison
+
+From the repository checkout, install the project dependencies and set
+`GOOGLE_API_KEY` or `GEMINI_API_KEY` in the environment. The pilot uses the
+paid Gemini API and sends only the synthetic cases in this example.
+
+```sh
+bundle exec ruby -Ilib examples/gemini_team_pilot.rb
+```
+
+`GEMINI_PILOT_REPETITIONS` allows 1 to 3 paired repetitions of the 12 cases.
+The baseline uses Neon for the whole task. In the candidate arm, Neon
+partitions the questions across one or two Hydrogen workers. The host
+verifies each branch against the versioned sources. A blocked or rejected
+branch can go back to Neon once with the rejection reasons. The host reuses
+verified branches in the final report. Both arms use the same sources and
+deterministic final verifier.
+
+Each arm and case has the same limits of 5 model calls, 24,000 total tokens
+and $0.20 in measured usage. Each call has a 2,048-output-token limit and a
+25-second timeout. Cost estimates use the standard paid rates and count
+cached input at the full rate. The JSON includes unmeasured attempts
+and escalations alongside verified cases, cost per verified case and latency.
+
+The comparison measures the combined effect of task partitioning and
+changing model roles. The synthetic cases cover literal extraction and
+conflicting source evidence.

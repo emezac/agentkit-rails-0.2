@@ -5,6 +5,7 @@ require "webmock/rspec"
 
 RSpec.describe "Progressive loop native RubyLLM contract" do
   ENDPOINT = "https://loop-sdk.example/v1/chat/completions"
+  GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent"
 
   before do
     WebMock.enable!
@@ -26,6 +27,96 @@ RSpec.describe "Progressive loop native RubyLLM contract" do
   end
 
   def headers = { "Content-Type" => "application/json" }
+
+  def gemini_response(parts, finish: "STOP")
+    { status: 200, headers: headers, body: JSON.generate(
+      candidates: [{ content: { role: "model", parts: parts }, finishReason: finish }],
+      usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 30, candidatesTokenCount: 10,
+                       thoughtsTokenCount: 12 }
+    ) }
+  end
+
+  describe "GenerateContent" do
+    before do
+      Agentkit.config.llm.google_api_key = "gemini-test-only"
+      Agentkit::ModelRouter.register(:native_gemini, model: "gemini-4-neon", max_tokens: 128,
+        thinking: { effort: "low" }, price_in: 3, price_out: 15)
+    end
+
+    it "sends the native token cap and system instruction and accounts for cached and thinking tokens" do
+      stub = stub_request(:post, GEMINI_ENDPOINT).with { |request|
+        body = JSON.parse(request.body)
+        expect(body["generationConfig"]).to include("maxOutputTokens" => 128,
+          "thinkingConfig" => hash_including("thinkingLevel" => "LOW"))
+        expect(body).not_to have_key("max_completion_tokens")
+        expect(body.dig("systemInstruction", "parts", 0, "text")).to include("Use trusted evidence")
+        expect(body.fetch("contents").map { |message| message.fetch("role") }).to eq(["user"])
+        true
+      }.to_return(gemini_response([{ text: "Answer" }]))
+      result = Agentkit::Agent.new.run_loop("lookup", model: :native_gemini, system: "Use trusted evidence")
+      expect(result).to be_answered
+      expect(result.content).to eq("Answer")
+      expect(result.usage.input_tokens).to eq(100)
+      expect(result.usage.output_tokens).to eq(22)
+      expect(stub).to have_been_requested.once
+    end
+
+    it "replays signed parts in place and groups results for two calls to the same tool by native id" do
+      parts = [
+        { text: "private summary", thought: true, thoughtSignature: "summary-signature" },
+        { text: "Looking up two records", thoughtSignature: "text-signature" },
+        { functionCall: { id: "one", name: "lookup", args: { id: 1 } }, thoughtSignature: "tool-signature" },
+        { functionCall: { id: "two", name: "lookup", args: { id: 2 } } }
+      ]
+      bodies = []
+      stub = stub_request(:post, GEMINI_ENDPOINT).with { |request|
+        bodies << JSON.parse(request.body)
+        true
+      }.to_return(gemini_response(parts), gemini_response([{ text: "Both records found" }]))
+      lookup = Agentkit::ToolContract.new(name: :lookup, callable: ->(id:) { { id: id } },
+        input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"],
+                        additionalProperties: false })
+      result = Agentkit::Agent.new.run_loop("lookup", model: :native_gemini, tools: [lookup], eager_tools: [:lookup])
+      expect(result).to be_answered
+      expect(result.content).to eq("Both records found")
+      _, assistant, tools = bodies.last.fetch("contents")
+      expect(assistant).to eq("role" => "model", "parts" => JSON.parse(JSON.generate(parts)))
+      expect(tools.fetch("role")).to eq("user")
+      results = tools.fetch("parts").map { |part| part.fetch("functionResponse") }
+      expect(results.map { |row| row.values_at("id", "name") }).to eq([%w[one lookup], %w[two lookup]])
+      expect(results.map { |row| JSON.parse(row.dig("response", "output")).dig("result", "id") }).to eq([1, 2])
+      expect(result.to_h.to_s).not_to include("private summary", "tool-signature")
+      expect(Agentkit::Audit.entries.map(&:to_h).to_s).not_to include("private summary", "tool-signature")
+      expect(stub).to have_been_requested.twice
+    end
+
+    it "rejects duplicate provider IDs before executing either tool proposal" do
+      called = false
+      stub_request(:post, GEMINI_ENDPOINT).to_return(gemini_response([
+        { functionCall: { id: "duplicated", name: "lookup", args: {} } },
+        { functionCall: { id: "duplicated", name: "lookup", args: {} } }
+      ]))
+      lookup = Agentkit::ToolContract.new(name: :lookup, callable: -> { called = true })
+      result = Agentkit::Agent.new.run_loop("lookup", model: :native_gemini, tools: [lookup], eager_tools: [:lookup])
+      expect(result.stop_reason).to eq("protocol_error")
+      expect(called).to be(false)
+    end
+
+    { "MAX_TOKENS" => "max_tokens", "SAFETY" => "refusal", "MALFORMED_FUNCTION_CALL" => "unsupported_stop" }.each do |finish, expected|
+      it "withholds tool proposals when Gemini returns #{finish}" do
+        called = false
+        stub = stub_request(:post, GEMINI_ENDPOINT).to_return(gemini_response([
+          { functionCall: { name: "lookup", args: {} } }
+        ], finish: finish))
+        lookup = Agentkit::ToolContract.new(name: :lookup, callable: -> { called = true })
+        result = Agentkit::Agent.new.run_loop("lookup", model: :native_gemini, tools: [lookup], eager_tools: [:lookup])
+        expect(result.stop_reason).to eq(expected)
+        expect(result.content).to be_nil
+        expect(called).to be(false)
+        expect(stub).to have_been_requested.once
+      end
+    end
+  end
 
   it "returns native tool proposals without executing the SDK's own tool loop" do
     stub = stub_request(:post, ENDPOINT).with { |request|

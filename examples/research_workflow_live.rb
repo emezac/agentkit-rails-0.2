@@ -13,23 +13,25 @@ module LiveResearchComparison
   PRICE_OUT = 0.60
 
   class Track
-    def initialize(context:)
+    def initialize(context:, model: :research_live, max_tokens: 250, temperature: 0)
       @context = context
+      @model, @max_tokens, @temperature = model, max_tokens, temperature
     end
 
-    def call(track)
+    def call(track, feedback: [])
       sources = track.fetch("source_ids").map { |id| R::REPOSITORY.fetch(id, context: @context) }
-      prompt = JSON.generate(
+      input = {
         questions: track.fetch("questions"),
         sources: sources.map { |s| { id: s.fetch("id"), content: s.fetch("content") } }
-      )
+      }
+      input[:verification_feedback] = feedback unless feedback.empty?
       messages = [
         { "role" => "system", "content" => "You extract literal evidence from the supplied sources only. Check EVERY (question, source) pair independently. If a source sentence contains that question's needle as a case-insensitive substring, you MUST emit one claim for that pair with question_id, source_id, and the complete exact sentence as quote. Emit separate claims when multiple sources match the same question, even if their statements disagree. Omit only pairs with no substring match. Return ONLY a JSON object with a claims array; do not infer facts, invent sources, or add commentary." },
-        { "role" => "user", "content" => prompt }
+        { "role" => "user", "content" => JSON.generate(input) }
       ]
       turn = Agentkit.with_context(@context) do
-        Agentkit::LLM.turn(messages: messages, tools: [], model: :research_live,
-          max_tokens: 250, temperature: 0, agent: "LiveResearchTrack")
+        Agentkit::LLM.turn(messages: messages, tools: [], model: @model,
+          max_tokens: @max_tokens, temperature: @temperature, agent: "LiveResearchTrack")
       end
       errors = []
       data = if turn.stop_reason == "answered"
