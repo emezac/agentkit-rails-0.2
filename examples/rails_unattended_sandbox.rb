@@ -65,6 +65,24 @@ module RailsUnattendedSandboxExample
 
     attr_reader :run
 
+    # Optional dynamic host preflight before calling `start!`: verifies that the
+    # verifier sandbox actually fails on a known-bad canary command or mutation
+    # (especially important when `baseline_green: "continue"` is used). Aborts
+    # before reserving any UnattendedRun budget if the verifier silently passes.
+    def preflight_verifier!(canary_command:, timeout_seconds: 30)
+      preflight_lease = { "expires_at" => (@clock.call + Integer(timeout_seconds)).utc.iso8601(6) }
+      result = @verifier_sandbox.execute(
+        command: canary_command,
+        lease: preflight_lease,
+        writable: false
+      )
+      if result[:exit_code].to_i.zero?
+        raise "Verifier preflight failed: canary exited 0 instead of failing"
+      end
+
+      true
+    end
+
     def start!(id:, goal:, gates:, initial_artifact:, limits:, primary:, fallback:, operator_ctx:)
       @run.start(
         id: id,

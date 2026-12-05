@@ -174,6 +174,15 @@ definitions, not only files under `tests/`. Report artifact mismatches as observ
 the coordinator records `policy_violation` and escalates. It never restores files
 with Git or commits unrelated working-tree changes.
 
+Before starting a run — especially with `baseline_green: "continue"` or when
+introducing a new verifier command — run an optional **negative preflight
+smoke-test** in the host (for example, invoking the verifier sandbox against a
+deliberately failing canary check and asserting a non-zero exit status). If the
+canary passes, abort before calling `UnattendedRun#start` so a misconfigured
+always-green verifier cannot reserve budget or produce false `verified` runs.
+See `Coordinator#preflight_verifier!` in
+[examples/rails_unattended_sandbox.rb](../examples/rails_unattended_sandbox.rb).
+
 Failure diagnostics are at most 32 objects with exactly `gate_id`, `code`,
 `subject`, `expected`, `actual`, all bounded nonempty strings. Every failed gate
 must have diagnostics and passed gates must not. The structured signature keeps
