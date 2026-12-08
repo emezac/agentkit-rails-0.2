@@ -387,6 +387,23 @@ Audit almacena digests y métricas, no prompts, argumentos, outputs o bloques
 privados. GovernedStudy puede evaluar este runtime mediante su executor,
 manteniendo holdout, revisión humana y rollback de bindings.
 
+### Cuándo conviene ajustar AgentLoop para omitir un turno
+
+Considera un cambio en el núcleo cuando un **modelo real** elija por adelantado una herramienta de lectura y sus argumentos, falte únicamente comprobar una condición determinista y el lote actual resulte insuficiente. Un ejemplo sería una decisión que deba mantenerse durante varios turnos hasta que llegue evidencia de la versión solicitada. Para elegir dónde implementar la lógica, usa estos criterios.
+
+| Circunstancia observada | Decisión aconsejable |
+| --- | --- |
+| La aplicación conoce la secuencia y sus dependencias antes de iniciar la tarea. | Declararla en `Flow` con `depends_on:` y, cuando corresponda, `accept:`. |
+| El modelo puede proponer ambas lecturas en el mismo turno. | Usar un lote ordenado y una precondición en `ToolContract`. La segunda lectura debe comprobar el expediente, la versión y la autorización vigentes al ejecutarse. |
+| La primera respuesta determina qué herramienta usar, qué identificador consultar o cómo interpretar una discrepancia. | Devolver el resultado al modelo para que resuelva esa decisión. |
+| En ejecuciones representativas se repite una llamada al modelo solo para volver a emitir una lectura ya decidida, y el lote ordenado no cubre esa dependencia. | Probar una variante optativa del bucle, limitada al patrón observado. |
+
+El [ejemplo de lectura condicional](examples/guarded_evidence_read.rb) ilustra el segundo caso. Con la versión correcta, el lote pasa de tres llamadas al modelo a dos y obtiene la misma evidencia. Si cambia la versión, ambas variantes usan dos llamadas y realizan cero lecturas. Si se revoca el permiso, ambas bloquean la lectura. El adaptador simulado permite verificar la ejecución y el conteo de turnos. La frecuencia con que un modelo anticipa correctamente la lectura debe medirse en tareas reales.
+
+**Antes de implementar**, toma una muestra de ejecuciones del modelo y flujo objetivo. Cuenta cuántos turnos de herramienta hubo en total, en cuántos ya estaban fijados la acción y todos sus argumentos *antes* de recibir el resultado anterior, y cuántos de esos turnos quedarían después de usar el lote existente. Registra también cuántas veces cambia la versión, se revoca el permiso o hace falta reconsiderar la acción. Ese último grupo tiene un coste de recuperación. Si el ahorro potencial al volumen observado es marginal, conserva la implementación actual.
+
+**Antes de adoptar**, compara el mejor flujo actual y el candidato sobre los mismos casos reservados, con idénticos modelo, permisos, presupuesto y verificador. Fija de antemano el ahorro mínimo que justificaría mantener el cambio para ese flujo. Mide el coste total de todos los intentos por resultado verificado, incluidos la generación del plan, sus comprobaciones y las vueltas al modelo. Revisa también latencia, llamadas realmente omitidas y aciertos perdidos por caso. Adopta la variante para el perfil evaluado si alcanza el ahorro previsto, conserva los aciertos y las pruebas de versión obsoleta y permiso revocado siguen produciendo cero lecturas. Con cero resultados verificados, el coste por acierto queda indefinido. [Evaluación pareada de valor de negocio](docs/BUSINESS_VALUE_EVALUATION.md).
+
 ## Compositional Generalization Evaluation
 
 `Harness::CompositionalGeneralizationEvaluation` añade una compuerta opt-in
