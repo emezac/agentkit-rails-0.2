@@ -22,6 +22,7 @@ RSpec.describe Agentkit::AgentLoop do
   end
 
   before do
+    allow(Agentkit.config).to receive(:agent_loop).and_return(Agentkit.config.agent_loop.with)
     @context = Agentkit::Context.new(tenant_key: "acme", principal: "human:42")
   end
 
