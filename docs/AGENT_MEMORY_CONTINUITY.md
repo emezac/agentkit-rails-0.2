@@ -6,6 +6,8 @@ AgentKit keeps five kinds of state separate. None of the APIs below adds an LLM 
 
 `Agent#run_loop` limits total context bytes. When an older completed tool exchange can be removed safely, it compacts the old messages into a digest marker, preserving the initial request and the most recent assistant/tool exchange. The marker is **not** evidence that a tool succeeded. If the remaining exchange still cannot fit, the loop returns `context_limit`. This deterministic compaction does not semantically summarize old messages.
 
+When a later turn or a delegated reviewer needs an exact value from an earlier tool result, the host can issue a reference to the specific source version. The returns app demonstrates this with a refund amount. Its read-only tool rechecks access on every lookup and rejects a changed or deleted record. The pilot records both verified answers and the cost in tokens of looking up the value. [Example, results and reproduction steps](../examples/returns_app/README.md#optional-recall-of-an-earlier-tool-observation).
+
 ## Task notes and episodes
 
 Pass a trusted task ID to enable continuity:

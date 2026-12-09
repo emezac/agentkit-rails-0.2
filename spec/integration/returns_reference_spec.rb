@@ -3,6 +3,7 @@ require "rails_helper"
 require "open3"
 require "uri"
 require_relative "../../examples/returns_app/lib/returns_reference"
+require_relative "../../examples/returns_app/lib/refund_observation"
 require_relative "../../examples/returns_app/lib/refund_delivery_job"
 require_relative "../../examples/returns_app/db/migrate/20261126000000_create_reference_returns"
 
@@ -11,6 +12,29 @@ ActiveRecord::Migration.suppress_messages do
 end
 
 RSpec.describe "Rails returns reference application", :integration, :real_concurrency do
+  it "rechecks scope, permission and source version on each observation read" do
+    row = workflow.request(amount_cents: 6173, context: requester)
+    allowed = true
+    observation = ReturnsReference::RefundObservation.new(request_id: row.id, context: requester,
+      authorize: ->(record, ctx) { allowed && record.requested_by == ctx.principal })
+    tool = observation.tool
+    read = ->(ctx, ref = observation.reference) { tool.invoke({ reference: ref }, context: ctx).result }
+    expect(read.call(requester.derive)).to eq("source" => "return/#{row.id}",
+      "version" => row.reload.updated_at.utc.iso8601(6), "amount_cents" => 6173, "currency" => "MXN")
+    [{ tenant_key: "other" }, { account: account.id + 1 }, { principal: "other" },
+     { trace_id: "unrelated-task" }].each do |overrides|
+      expect { read.call(requester.derive(**overrides)) }.to raise_error(k::AccessDenied)
+    end
+    expect { read.call(requester, "unknown") }.to raise_error(k::AccessDenied)
+    allowed = false
+    expect { read.call(requester) }.to raise_error(k::AccessDenied)
+    allowed = true
+    row.update!(amount_cents: 6174)
+    expect { read.call(requester) }.to raise_error(k::IntegrityError)
+    row.destroy!
+    expect { read.call(requester) }.to raise_error(k::AccessDenied)
+  end
+
   it "boots without a database only for explicit provisioning tasks" do
     url = URI.parse(ENV.fetch("DATABASE_URL", "postgresql://localhost/agentkit_dummy_test"))
     url.path = "/reference_absent_#{SecureRandom.hex(8)}"

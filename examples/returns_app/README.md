@@ -32,6 +32,61 @@ Run the integration scenarios from the repository root:
 bundle exec rspec spec/integration/returns_reference_spec.rb
 ```
 
+## Optional recall of an earlier tool observation
+
+When an agent needs the original refund amount after compaction or delegation,
+the host can issue a reference to the receipt returned by its first read.
+The [read-only tool](lib/refund_observation.rb) queries the existing request on
+each access. It binds the reference to the tenant, account, principal and task
+trace, calls the host's current authorization policy and compares the fresh
+projection with the original digest. Changed or deleted records fail closed.
+The fragment contains only the source ID, source version, amount in cents and
+currency. The reference lives for the lifetime of the host object.
+
+```ruby
+observation = ReturnsReference::RefundObservation.new(request_id: request.id,
+  context: context, authorize: ->(row, actor) { row.requested_by == actor.principal })
+receipt = observation.read(reference: observation.reference, context: context)
+# Give the reviewer the reference and equip it with the tool within this trace.
+tool = observation.tool
+reviewer.run_loop("Verify refund amount for reference #{observation.reference}",
+  tools: [tool], eager_tools: [tool.name])
+```
+
+The [paired pilot](lib/observation_recall_pilot.rb) uses synthetic returns in a
+rolled-back transaction. From the prepared reference app, start a local model in
+one terminal, then run the optional task in another terminal with the same
+`RETURNS_DATABASE_URL` used for setup.
+
+```sh
+llama-server -m /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf --alias context-pilot --host 127.0.0.1 --port 18742 -np 1 -c 8192 --seed 42 --cache-ram 0
+# In the second terminal
+bundle exec rake reference:observation_recall
+```
+
+Both arms read identical pages and use AgentLoop's built-in compaction, a
+7,000-byte context limit, 12 shared turns, 24,000 tokens and the same exact
+amount verifier. The pilot fixes the page order and hands the child only the
+task and the reference in the delegation cases. At the answer stage the model
+can request one lookup of the supplied reference in the candidate arm. Usage
+includes the page reads, lookup decisions, subsequent answers and child calls.
+
+One local run with Qwen2.5-1.5B-Instruct Q4_K_M at temperature zero produced:
+
+| Synthetic case | Baseline verified | Reference verified | Tokens, baseline / reference |
+| --- | --- | --- | --- |
+| One page, amount still visible | No | No | 782 / 773 |
+| Five pages, two compactions | No | Yes | 4,637 / 5,702 |
+| One page, delegated review | No | No | 1,705 / 2,120 |
+| Five pages, two compactions and delegated review | No | Yes | 5,951 / 6,425 |
+
+The baseline made 20 model calls and used 13,075 tokens. The candidate made
+23 calls with three lookups and used 15,020 tokens, or 7,510 tokens per
+verified result. The baseline ratio is undefined because it verified zero
+results. Local inference provides no measured provider price. These four cases
+exercise retrieval mechanics; estimating business value requires independent
+held-out tasks, repetitions and measured costs.
+
 ## State and ownership
 
 | Step | Rails application | AgentKit |

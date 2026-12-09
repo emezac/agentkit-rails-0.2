@@ -13,4 +13,10 @@ namespace :reference do
     require_relative "lib/demo"
     ReturnsReference.demo
   end
+
+  desc "Compare refund evidence recall against a local model on synthetic returns"
+  task observation_recall: :environment do
+    require_relative "lib/observation_recall_pilot"
+    ReturnsReference::ObservationRecallPilot.run
+  end
 end
